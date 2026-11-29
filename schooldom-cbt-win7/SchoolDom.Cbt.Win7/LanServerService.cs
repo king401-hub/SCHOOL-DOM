@@ -352,6 +352,11 @@ namespace SchoolDom.Cbt.Win7
                             if (exam == null) WriteJson(stream, 404, new Dictionary<string, object> { { "success", false }, { "message", "Exam not found." } });
                             else WriteJson(stream, 200, new Dictionary<string, object> { { "success", true }, { "exam", PublicExam(exam) }, { "payload", new Dictionary<string, object> { { "questions", exam.Questions } } } });
                         }
+                        else if (method == "GET" && path.StartsWith("/api/sessions/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/exam", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var sessionId = Uri.UnescapeDataString(path.Substring("/api/sessions/".Length, path.Length - "/api/sessions/".Length - "/exam".Length));
+                            WriteJson(stream, 200, SessionExamDetail(sessionId));
+                        }
                         else if (method == "POST" && path.StartsWith("/api/sessions/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/begin", StringComparison.OrdinalIgnoreCase))
                         {
                             var sessionId = Uri.UnescapeDataString(path.Substring("/api/sessions/".Length, path.Length - "/api/sessions/".Length - "/begin".Length));
@@ -656,7 +661,9 @@ namespace SchoolDom.Cbt.Win7
             return StartSession(student, exam);
         }
 
-        private Dictionary<string, object> StartSession(StudentRecord student, ExamRecord exam)
+        // internal (not private) so a same-assembly test can exercise it directly, same
+        // reasoning as BeginExam.
+        internal Dictionary<string, object> StartSession(StudentRecord student, ExamRecord exam)
         {
             var session = _store.State.Sessions.FirstOrDefault(item => item.ExamId == exam.Id && string.Equals(item.StudentId, student.StudentId, StringComparison.OrdinalIgnoreCase));
             if (session != null && session.Status == "submitted")
@@ -688,7 +695,13 @@ namespace SchoolDom.Cbt.Win7
                     Status = "in_progress",
                     StartedAt = started.ToString("o"),
                     EndsAt = started.AddSeconds(Math.Max(60, exam.DurationSeconds)).ToString("o"),
-                    SyncStatus = "pending"
+                    SyncStatus = "pending",
+                    // Computed once, here, at creation - never recomputed on a resume (the
+                    // same idempotency reasoning as EndsAt in BeginExam). This is what
+                    // actually gives THIS student their own independent order when the exam
+                    // is set to shuffle, rather than every student in the hall sharing
+                    // whatever single order happened to sync down from the cloud.
+                    QuestionOrder = BuildQuestionOrder(exam)
                 };
                 session.AuditLogs.Add(new ActivityLogRecord { Type = "session_started", Message = "Student started exam on LAN.", CreatedAt = JsonUtil.IsoNow() });
                 // Locked because this is a structural change (Add) to the same Sessions
@@ -872,6 +885,117 @@ namespace SchoolDom.Cbt.Win7
             if (hasObjective && hasWritten) return "Mixed (Objective + Theory)";
             if (hasWritten) return "Theory";
             return "Objective (MCQ)";
+        }
+
+        /// <summary>
+        /// Same shape as GET /api/exams/{id}, but the question list comes back in THIS
+        /// session's own QuestionOrder (set once at creation in StartSession) instead of the
+        /// exam's raw stored order - this is what actually delivers "shuffle the questions
+        /// for each student" (the checkbox's own label on the web admin): a shuffle applied
+        /// once when building the sync package would give every student on this LAN the
+        /// exact same order, which defeats the point. The older GET /api/exams/{id} is left
+        /// completely unchanged alongside this - a not-yet-updated Student CBT terminal
+        /// (mid self-update rollout) keeps working exactly as before, just without a shuffle,
+        /// rather than breaking.
+        /// </summary>
+        internal Dictionary<string, object> SessionExamDetail(string sessionId)
+        {
+            var session = FindSession(sessionId);
+            if (session == null) return new Dictionary<string, object> { { "success", false }, { "message", "Session not found." } };
+            var exam = _store.State.Exams.FirstOrDefault(item => item.Id == session.ExamId);
+            if (exam == null) return new Dictionary<string, object> { { "success", false }, { "message", "Exam not found." } };
+            return new Dictionary<string, object>
+            {
+                { "success", true },
+                { "exam", PublicExam(exam) },
+                { "payload", new Dictionary<string, object> { { "questions", OrderedQuestions(exam, session.QuestionOrder) } } }
+            };
+        }
+
+        // Falls back to the exam's own stored order when there's no recorded order to apply
+        // (a session created before this feature existed, or an unshuffled exam, whose
+        // QuestionOrder is still the natural id order - see BuildQuestionOrder). Any question
+        // the stored order doesn't cover (e.g. added to the exam after this session's order
+        // was computed) is appended at the end rather than silently dropped.
+        private static List<QuestionRecord> OrderedQuestions(ExamRecord exam, List<string> questionOrder)
+        {
+            var questions = exam.Questions ?? new List<QuestionRecord>();
+            if (questionOrder == null || questionOrder.Count == 0) return questions;
+            var byId = questions.ToDictionary(q => q.Id);
+            var ordered = new List<QuestionRecord>();
+            foreach (var id in questionOrder)
+            {
+                QuestionRecord question;
+                if (byId.TryGetValue(id, out question))
+                {
+                    ordered.Add(question);
+                    byId.Remove(id);
+                }
+            }
+            ordered.AddRange(byId.Values);
+            return ordered;
+        }
+
+        /// <summary>
+        /// Computes a session's question order at creation time. Groups questions that
+        /// share a comprehension passage (QuestionGroupRecord.Id) into one unit so they
+        /// shuffle together rather than scattering a passage's own sub-questions apart from
+        /// each other - the same grouping Django's _question_units does for the online/web
+        /// CBT's per-attempt shuffle. When the exam isn't set to shuffle, this still returns
+        /// every question id in its exact natural order (units are built by first-seen
+        /// position, so concatenating them back is a no-op) - callers never need to branch
+        /// on ShuffleQuestions themselves.
+        /// </summary>
+        internal static List<string> BuildQuestionOrder(ExamRecord exam)
+        {
+            var units = BuildQuestionUnits(exam);
+            if (exam.ShuffleQuestions && units.Count > 1)
+            {
+                // A fresh Random() per call - not shared/static - would still be fine
+                // concurrency-wise (nothing here is shared between calls), but its default
+                // seed comes from the system clock, which has enough resolution on many
+                // Windows builds (10-15ms) that a whole class clicking "Start Exam" together
+                // on an invigilator's "go" could land several students in the same tick and
+                // get IDENTICAL seeds - silently handing them the identical "shuffled" order.
+                // Seeding from a fresh Guid instead draws from the OS's own RNG, not the
+                // clock, so every call is independently seeded regardless of timing.
+                var random = new Random(Guid.NewGuid().GetHashCode());
+                for (var i = units.Count - 1; i > 0; i--)
+                {
+                    var j = random.Next(i + 1);
+                    var temp = units[i];
+                    units[i] = units[j];
+                    units[j] = temp;
+                }
+            }
+            var order = new List<string>();
+            foreach (var unit in units) order.AddRange(unit);
+            return order;
+        }
+
+        private static List<List<string>> BuildQuestionUnits(ExamRecord exam)
+        {
+            var questions = exam.Questions ?? new List<QuestionRecord>();
+            var units = new List<List<string>>();
+            var unitByGroupId = new Dictionary<string, List<string>>();
+            foreach (var question in questions)
+            {
+                var groupId = question.Group != null ? question.Group.Id : null;
+                if (string.IsNullOrWhiteSpace(groupId))
+                {
+                    units.Add(new List<string> { question.Id });
+                    continue;
+                }
+                List<string> unit;
+                if (!unitByGroupId.TryGetValue(groupId, out unit))
+                {
+                    unit = new List<string>();
+                    unitByGroupId[groupId] = unit;
+                    units.Add(unit); // reserves this group's position at its first appearance
+                }
+                unit.Add(question.Id);
+            }
+            return units;
         }
 
         private Dictionary<string, object> PackagePayload()

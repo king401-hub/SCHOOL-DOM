@@ -487,6 +487,21 @@ class OfflineSyncClassNameTests(TestCase):
         self.assertEqual(exam_class_name, student_class_name)
         self.assertEqual(exam_class_name, "JSS1 - A")
 
+    def test_shuffle_questions_flag_is_included_in_the_offline_package(self):
+        self.exam_for_everyone.shuffle_questions = True
+        self.exam_for_everyone.save(update_fields=["shuffle_questions"])
+
+        response = self.client.get(reverse("exams:cbt_offline_sync_package"))
+        self.assertEqual(response.status_code, 200, response.data)
+        rows_by_title = {row["title"]: row for row in response.data["exams"]}
+
+        # The actual bug: this field was missing from the offline package entirely, so
+        # the Win7 admin/student apps had no way to know an exam was meant to be
+        # shuffled - "Shuffle the questions for each student" silently did nothing for
+        # every exam taken through the offline/LAN CBT system.
+        self.assertTrue(rows_by_title["Whole-School Exam"]["shuffle_questions"])
+        self.assertFalse(rows_by_title["JSS1A Exam"]["shuffle_questions"])
+
 
 class CbtAdminAppVersionEndpointTests(TestCase):
     """GET /api/exams/cbt/version/ - what the Win7 Admin Sync app's

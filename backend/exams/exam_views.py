@@ -1488,6 +1488,11 @@ def cbt_offline_sync_package(request):
                 "end_date": exam.end_date,
                 "instructions": exam.instructions,
                 "questions": questions,
+                # The Win7 admin app computes its own per-session shuffled question order
+                # from this flag (LanServerService.BuildQuestionOrder) - the online/web CBT
+                # already shuffles per attempt via _build_attempt_question_order, but that
+                # logic lives entirely in Django and never reached the offline package.
+                "shuffle_questions": bool(exam.shuffle_questions),
                 "pin_preview": active_pin.pin_preview if active_pin else "",
                 "offline_pin_hash": _offline_pin_hash(active_pin),
             }

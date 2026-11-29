@@ -122,6 +122,10 @@ namespace SchoolDom.Cbt.Win7
         public string Instructions { get; set; }
         public string PinHash { get; set; }
         public List<QuestionRecord> Questions { get; set; }
+        // Synced from the cloud's exam.shuffle_questions - LanServerService.StartSession
+        // reads this once, at session creation, to compute that session's own
+        // QuestionOrder (see SessionRecord.QuestionOrder below).
+        public bool ShuffleQuestions { get; set; }
 
         public ExamRecord()
         {
@@ -148,6 +152,11 @@ namespace SchoolDom.Cbt.Win7
 
     public class QuestionGroupRecord
     {
+        // The cloud's real group id - lets BuildQuestionOrder keep a comprehension
+        // passage's questions together as one shuffle-able unit instead of scattering
+        // them, the same way Django's own _question_units groups by question.group_id
+        // for the online/web CBT's per-attempt shuffle.
+        public string Id { get; set; }
         public string Title { get; set; }
         public string PassageText { get; set; }
         public string Image { get; set; }
@@ -182,6 +191,14 @@ namespace SchoolDom.Cbt.Win7
         public List<ActivityLogRecord> AuditLogs { get; set; }
         // Admin-awarded marks for written/essay questions, keyed by question Id (these cannot be auto-graded)
         public Dictionary<string, double> ManualScores { get; set; }
+        // This session's own question display order - computed once, when the session is
+        // first created (LanServerService.StartSession), from LanServerService.
+        // BuildQuestionOrder, and never recomputed after that (same idempotency reasoning
+        // as ExamBeganAt/EndsAt: a resume must see the exact same order it already started
+        // with, not a fresh shuffle). Empty for a session created before this feature
+        // existed, or when the exam isn't set to shuffle - GET /api/sessions/{id}/exam
+        // falls back to the exam's own stored question order in that case.
+        public List<string> QuestionOrder { get; set; }
 
         public SessionRecord()
         {
@@ -189,6 +206,7 @@ namespace SchoolDom.Cbt.Win7
             SyncStatus = "pending";
             SyncAttempts = 0;
             LastSyncError = "";
+            QuestionOrder = new List<string>();
             Answers = new Dictionary<string, object>();
             AuditLogs = new List<ActivityLogRecord>();
             ManualScores = new Dictionary<string, double>();

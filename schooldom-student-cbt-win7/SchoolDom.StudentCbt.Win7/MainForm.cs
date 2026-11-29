@@ -984,7 +984,13 @@ namespace SchoolDom.StudentCbt.Win7
 
         private void LoadExamDetail()
         {
-            var detail = _client.ExamDetail(Value(_exam, "id", "Id"));
+            // Session-scoped, not exam-scoped: this is what actually gives each student
+            // their own question order when the exam is set to shuffle (the admin computes
+            // it once per session, at StartSession) - the plain exam-id endpoint would hand
+            // back the same raw order to everyone on the LAN. _session is already set by the
+            // time this runs (StartSelectedExam sets it right before calling ShowInstructions,
+            // which is this method's only caller).
+            var detail = _client.SessionExamDetail(Value(_session, "id", "Id"));
             var payload = detail.ContainsKey("payload") ? detail["payload"] as Dictionary<string, object> : null;
             _questions = JsonUtil.List(payload != null && payload.ContainsKey("questions") ? payload["questions"] : null)
                 .Select(item => item as Dictionary<string, object>)

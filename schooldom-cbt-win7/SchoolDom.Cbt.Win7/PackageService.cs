@@ -132,7 +132,8 @@ namespace SchoolDom.Cbt.Win7
                     StartsAt = FirstText(row, "start_date", "starts_at"),
                     EndsAt = FirstText(row, "end_date", "ends_at"),
                     Instructions = FirstText(row, "instructions"),
-                    PinHash = FirstText(row, "offline_pin_hash", "pin_sha256")
+                    PinHash = FirstText(row, "offline_pin_hash", "pin_sha256"),
+                    ShuffleQuestions = GetBool(row, "shuffle_questions", false)
                 };
                 if (string.IsNullOrWhiteSpace(exam.PinHash)) exam.PinHash = fallbackHash;
                 foreach (var questionObj in ToList(row.ContainsKey("questions") ? row["questions"] : null))
@@ -457,6 +458,7 @@ namespace SchoolDom.Cbt.Win7
             {
                 question.Group = new QuestionGroupRecord
                 {
+                    Id = FirstText(group, "id"),
                     Title = FirstText(group, "title"),
                     PassageText = FirstText(group, "passage_text"),
                     Image = DownloadImageDataUrl(FirstText(group, "image"))
@@ -747,6 +749,15 @@ namespace SchoolDom.Cbt.Win7
         private static string GetText(Dictionary<string, object> row, string key, string fallback)
         {
             return row.ContainsKey(key) ? JsonUtil.Text(row[key], fallback) : fallback;
+        }
+
+        private static bool GetBool(Dictionary<string, object> row, string key, bool fallback)
+        {
+            if (!row.ContainsKey(key)) return fallback;
+            var value = row[key];
+            if (value is bool) return (bool)value;
+            bool parsed;
+            return value != null && bool.TryParse(Convert.ToString(value), out parsed) ? parsed : fallback;
         }
 
         private static string FirstText(Dictionary<string, object> row, params string[] keys)

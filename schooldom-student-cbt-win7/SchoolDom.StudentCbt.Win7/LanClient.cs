@@ -221,6 +221,17 @@ namespace SchoolDom.StudentCbt.Win7
             return GetWithRetry("/api/exams/" + Uri.EscapeDataString(examId ?? ""));
         }
 
+        // Same response shape as ExamDetail, but the admin returns the questions in this
+        // specific session's own order (shuffled per student when the exam is set to
+        // shuffle) instead of the exam's raw stored order - see LanServerService.
+        // SessionExamDetail on the admin side.
+        public Dictionary<string, object> SessionExamDetail(string sessionId)
+        {
+            if (string.IsNullOrWhiteSpace(sessionId))
+                throw new ArgumentException("Session ID is required");
+            return GetWithRetry("/api/sessions/" + Uri.EscapeDataString(sessionId) + "/exam");
+        }
+
         public Dictionary<string, object> Health()
         {
             return GetWithRetry("/health");
