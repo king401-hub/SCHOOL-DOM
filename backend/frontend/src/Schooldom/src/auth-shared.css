@@ -56,6 +56,14 @@
   --button-bg: linear-gradient(180deg, #5f6369, #4f545b);
   --button-hover: linear-gradient(180deg, #6d7279, #5a5f67);
 
+  --otp-accent: #3b82f6;
+  --otp-accent-strong: #2563eb;
+  --otp-accent-glow: rgba(59, 130, 246, 0.38);
+  --otp-card-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 65%);
+  --otp-card-border: rgba(148, 163, 184, 0.16);
+  --otp-card-shadow: 0 20px 48px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --otp-box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+
   --social-divider-line: #4b4f56;
   --social-divider-bg: #2a2b30;
   --social-divider-text: #e2e8f0;
@@ -140,6 +148,11 @@
 
   --button-bg: linear-gradient(180deg, #1f2937, #334155);
   --button-hover: linear-gradient(180deg, #0f172a, #1e293b);
+
+  --otp-card-bg: linear-gradient(165deg, rgba(37, 99, 235, 0.05), rgba(37, 99, 235, 0) 65%);
+  --otp-card-border: rgba(37, 99, 235, 0.16);
+  --otp-card-shadow: 0 16px 36px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --otp-box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 
   --social-divider-line: #d5dbe7;
   --social-divider-bg: #f8fafd;
@@ -795,5 +808,102 @@
 
   .signup-page h1 {
     font-size: 2rem;
+  }
+}
+
+/* ---- Email verification (OTP) step ----
+   Scoped to its own classes (not the shared .otp-form, which the
+   phone-number and password-reset OTP screens also use) so this redesign
+   only touches the email-confirmation step. */
+.email-otp-card {
+  position: relative;
+  margin-top: 0.3rem;
+  padding: 1.6rem 1.5rem 1.75rem;
+  border-radius: 16px;
+  border: 1px solid var(--otp-card-border);
+  background: var(--otp-card-bg);
+  box-shadow: var(--otp-card-shadow);
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.otp-lead {
+  margin: 0 0 1.1rem;
+  font-size: 0.98rem;
+  line-height: 1.5;
+  color: var(--help-color);
+}
+
+.otp-lead strong {
+  color: var(--title-color);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.otp-label {
+  display: block;
+  margin: 0 0 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--help-color);
+}
+
+.otp-digit-boxes {
+  display: flex;
+  gap: clamp(0.4rem, 2vw, 0.65rem);
+  justify-content: center;
+}
+
+.otp-digit-box {
+  width: clamp(2.5rem, 7vw, 3.25rem);
+  height: clamp(2.9rem, 8vw, 3.65rem);
+  border-radius: 12px;
+  border: 1.5px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--input-color);
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: var(--otp-box-shadow);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 120ms ease;
+}
+
+.otp-digit-box:focus {
+  outline: none;
+  border-color: var(--otp-accent);
+  box-shadow: 0 0 0 4px var(--otp-accent-glow), var(--otp-box-shadow);
+  transform: translateY(-1px);
+}
+
+.otp-digit-box:disabled {
+  opacity: 0.6;
+}
+
+.signup-button.otp-continue-button {
+  background: linear-gradient(180deg, var(--otp-accent), var(--otp-accent-strong));
+  box-shadow: 0 10px 24px var(--otp-accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: background 220ms ease, box-shadow 220ms ease, transform 120ms ease;
+}
+
+.signup-button.otp-continue-button:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--otp-accent-strong), var(--otp-accent-strong));
+  box-shadow: 0 14px 30px var(--otp-accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transform: translateY(-1px);
+}
+
+.signup-button.otp-continue-button:disabled {
+  background: var(--button-bg);
+  box-shadow: none;
+  transform: none;
+}
+
+@media (max-width: 420px) {
+  .email-otp-card {
+    padding: 1.3rem 1rem 1.5rem;
+  }
+
+  .otp-digit-boxes {
+    gap: 0.4rem;
   }
 }

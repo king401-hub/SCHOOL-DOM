@@ -1,19 +1,45 @@
 <!doctype html>
 <html>
-  <body style="margin:0;background:#f6f8fb;font-family:Arial,sans-serif;color:#172033;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 12px;">
+  <body style="margin:0;padding:0;background:#eef2f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:36px 12px;background:#eef2f9;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#ffffff;border:1px solid #e5eaf2;border-radius:12px;overflow:hidden;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f5;box-shadow:0 18px 40px rgba(15,23,42,0.08);">
             <tr>
-              <td style="padding:28px 30px;">
-                <h1 style="margin:0;font-size:23px;line-height:1.25;color:#0f172a;">SchoolDom admin verification</h1>
-                <p style="margin:16px 0 0;font-size:15px;line-height:1.6;color:#475569;">
-                  Hello {{ user.first_name|default:user.email }}, use this code to {{ purpose }}:
+              <td style="padding:26px 32px;background:#2563eb;background-image:linear-gradient(135deg,#3b82f6,#1d4ed8);">
+                <span style="display:inline-block;font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.78);">SchoolDom</span>
+                <h1 style="margin:6px 0 0;font-size:21px;line-height:1.3;color:#ffffff;font-weight:700;">Verify it's you</h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:30px 32px 34px;">
+                <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#475569;">
+                  Hello {{ user.first_name|default:user.email }}, use the code below to {{ purpose }}:
                 </p>
-                <p style="letter-spacing:8px;margin:22px 0;font-size:34px;font-weight:800;color:#111827;">{{ code }}</p>
-                <p style="margin:0;font-size:14px;line-height:1.6;color:#64748b;">
-                  The code expires in {{ expires_minutes }} minutes. Do not share it with anyone.
+                <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto 22px;">
+                  <tr>
+                    <td style="width:44px;height:54px;border:1.5px solid #c7d2fe;border-radius:10px;background:#eef2ff;text-align:center;vertical-align:middle;font-size:25px;font-weight:800;color:#1e3a8a;font-family:'Courier New',Courier,monospace;">{{ code|slice:"0:1" }}</td>
+                    <td style="width:8px;">&nbsp;</td>
+                    <td style="width:44px;height:54px;border:1.5px solid #c7d2fe;border-radius:10px;background:#eef2ff;text-align:center;vertical-align:middle;font-size:25px;font-weight:800;color:#1e3a8a;font-family:'Courier New',Courier,monospace;">{{ code|slice:"1:2" }}</td>
+                    <td style="width:8px;">&nbsp;</td>
+                    <td style="width:44px;height:54px;border:1.5px solid #c7d2fe;border-radius:10px;background:#eef2ff;text-align:center;vertical-align:middle;font-size:25px;font-weight:800;color:#1e3a8a;font-family:'Courier New',Courier,monospace;">{{ code|slice:"2:3" }}</td>
+                    <td style="width:8px;">&nbsp;</td>
+                    <td style="width:44px;height:54px;border:1.5px solid #c7d2fe;border-radius:10px;background:#eef2ff;text-align:center;vertical-align:middle;font-size:25px;font-weight:800;color:#1e3a8a;font-family:'Courier New',Courier,monospace;">{{ code|slice:"3:4" }}</td>
+                    <td style="width:8px;">&nbsp;</td>
+                    <td style="width:44px;height:54px;border:1.5px solid #c7d2fe;border-radius:10px;background:#eef2ff;text-align:center;vertical-align:middle;font-size:25px;font-weight:800;color:#1e3a8a;font-family:'Courier New',Courier,monospace;">{{ code|slice:"4:5" }}</td>
+                    <td style="width:8px;">&nbsp;</td>
+                    <td style="width:44px;height:54px;border:1.5px solid #c7d2fe;border-radius:10px;background:#eef2ff;text-align:center;vertical-align:middle;font-size:25px;font-weight:800;color:#1e3a8a;font-family:'Courier New',Courier,monospace;">{{ code|slice:"5:6" }}</td>
+                  </tr>
+                </table>
+                <p style="margin:0;font-size:13px;line-height:1.6;color:#94a3b8;text-align:center;">
+                  Expires in {{ expires_minutes }} minutes. Do not share this code with anyone.
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:16px 32px;background:#f8fafc;border-top:1px solid #eef2f9;">
+                <p style="margin:0;font-size:12px;line-height:1.5;color:#94a3b8;">
+                  Didn't request this? You can safely ignore this email.
                 </p>
               </td>
             </tr>

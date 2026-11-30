@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 // ============================================
 // TYPES
@@ -228,6 +228,108 @@ function isOtpResponse(response: LoginResponse): response is OtpResponse {
 function isPhoneStepResponse(response: LoginResponse): response is PhoneStepResponse {
   const candidate = response as PhoneStepResponse;
   return candidate.requiresPhoneOtp === true || candidate.requiresPhoneNumber === true;
+}
+
+// Shows enough of the address to be recognizable without fully exposing it
+// on a screen someone might be glancing at over the user's shoulder.
+function maskEmail(email: string): string {
+  const atIndex = email.indexOf("@");
+  if (atIndex <= 0) return email;
+  const local = email.slice(0, atIndex);
+  const domain = email.slice(atIndex);
+  if (local.length <= 2) {
+    return `${local[0]}***${domain}`;
+  }
+  const hiddenCount = Math.min(local.length - 2, 5);
+  return `${local[0]}${"*".repeat(hiddenCount)}${local[local.length - 1]}${domain}`;
+}
+
+// A 6-digit code split across individually-styled boxes - value/onChange stay
+// a plain string so the rest of the OTP flow (length checks, trimming before
+// submit) didn't need to change when this replaced the old single <input>.
+function OtpDigitBoxes({
+  id,
+  value,
+  onChange,
+  length = 6,
+  autoFocus = false,
+  disabled = false,
+}: {
+  id?: string;
+  value: string;
+  onChange: (value: string) => void;
+  length?: number;
+  autoFocus?: boolean;
+  disabled?: boolean;
+}) {
+  const boxRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const digits = Array.from({ length }, (_, index) => value[index] || "");
+
+  const focusBox = (index: number) => {
+    boxRefs.current[index]?.focus();
+  };
+
+  const setDigitAt = (index: number, digit: string) => {
+    const next = digits.slice();
+    next[index] = digit;
+    onChange(next.join("").slice(0, length));
+  };
+
+  const handleChange = (index: number, raw: string) => {
+    const digit = raw.replace(/\D/g, "").slice(-1);
+    setDigitAt(index, digit);
+    if (digit && index < length - 1) focusBox(index + 1);
+  };
+
+  const handleKeyDown = (index: number, event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Backspace") {
+      event.preventDefault();
+      if (digits[index]) {
+        setDigitAt(index, "");
+      } else if (index > 0) {
+        setDigitAt(index - 1, "");
+        focusBox(index - 1);
+      }
+    } else if (event.key === "ArrowLeft" && index > 0) {
+      focusBox(index - 1);
+    } else if (event.key === "ArrowRight" && index < length - 1) {
+      focusBox(index + 1);
+    }
+  };
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, length);
+    if (!pasted) return;
+    event.preventDefault();
+    onChange(pasted);
+    focusBox(Math.min(pasted.length, length - 1));
+  };
+
+  return (
+    <div className="otp-digit-boxes" role="group" aria-label="Verification code">
+      {digits.map((digit, index) => (
+        <input
+          key={index}
+          ref={(element) => {
+            boxRefs.current[index] = element;
+          }}
+          id={index === 0 ? id : undefined}
+          type="text"
+          inputMode="numeric"
+          autoComplete={index === 0 ? "one-time-code" : "off"}
+          maxLength={1}
+          className="otp-digit-box"
+          value={digit}
+          disabled={disabled}
+          autoFocus={autoFocus && index === 0}
+          onChange={(event) => handleChange(index, event.target.value)}
+          onKeyDown={(event) => handleKeyDown(index, event)}
+          onPaste={handlePaste}
+          onFocus={(event) => event.target.select()}
+        />
+      ))}
+    </div>
+  );
 }
 
 // ============================================
@@ -1261,37 +1363,25 @@ export default function Signin({ onAuthenticated, onBack, initialMode = "signin"
                   </form>
                 ) : mode === "otp" ? (
                   <form className="signup-form otp-form" onSubmit={handleVerifyOtp} noValidate>
-                    <p className="success-text">
-                      We sent a 6-digit admin verification code to <strong>{otpEmail}</strong>.
-                    </p>
-                    <label htmlFor="admin-otp">Verification code</label>
-                    <div className="input-wrap">
-                      <span className="input-icon">#</span>
-                      <input
-                        id="admin-otp"
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]{6}"
-                        maxLength={6}
-                        value={otpCode}
-                        onChange={(event) => setOtpCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                        placeholder="000000"
-                        autoComplete="one-time-code"
-                        required
-                      />
-                    </div>
-                    <p className="help-text">
-                      Code expires in about {Math.max(Math.ceil(Number(otpExpiresIn || 0) / 60), 1)} minutes. After too many wrong attempts, the account will lock.
-                    </p>
-                    {otpDebugCode ? (
-                      <p className="success-text">
-                        Local development OTP: <strong>{otpDebugCode}</strong>
+                    <div className="email-otp-card">
+                      <p className="otp-lead">
+                        We sent a 6-digit code to <strong>{maskEmail(otpEmail)}</strong>
                       </p>
-                    ) : null}
-                    {error ? <p className="error-text">{error}</p> : null}
-                    {successMessage ? <p className="success-text">{successMessage}</p> : null}
-                    <button type="submit" className="signup-button" disabled={otpCode.length !== 6 || isSubmitting}>
-                      {isSubmitting ? "Verifying..." : otpPurpose === "signup" ? "Verify and activate" : "Verify and sign in"}
+                      <label htmlFor="admin-otp" className="otp-label">Verification code</label>
+                      <OtpDigitBoxes id="admin-otp" value={otpCode} onChange={setOtpCode} disabled={isSubmitting} autoFocus />
+                      <p className="help-text">
+                        Code expires in about {Math.max(Math.ceil(Number(otpExpiresIn || 0) / 60), 1)} minutes. After too many wrong attempts, the account will lock.
+                      </p>
+                      {otpDebugCode ? (
+                        <p className="success-text">
+                          Local development OTP: <strong>{otpDebugCode}</strong>
+                        </p>
+                      ) : null}
+                      {error ? <p className="error-text">{error}</p> : null}
+                      {successMessage ? <p className="success-text">{successMessage}</p> : null}
+                    </div>
+                    <button type="submit" className="signup-button otp-continue-button" disabled={otpCode.length !== 6 || isSubmitting}>
+                      {isSubmitting ? "Verifying..." : "Continue"}
                     </button>
                     <button type="button" className="create-school-trigger" disabled={isResendingOtp} onClick={handleResendOtp}>
                       {isResendingOtp ? "Sending..." : "Resend OTP"}

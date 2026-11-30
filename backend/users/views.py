@@ -17,6 +17,7 @@ from django.template.loader import render_to_string
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
+from django.shortcuts import render
 import random
 import secrets
 import string
@@ -217,6 +218,14 @@ def admin_otp_challenge_matches(user, challenge=None):
     return bool(challenge and user.admin_otp_challenge == challenge)
 
 
+ADMIN_OTP_PURPOSE_LABELS = {
+    "login": "sign in",
+    "signup": "activate your account",
+    "delete_branch": "confirm this branch deletion",
+    "change_login_email": "confirm your new login email",
+}
+
+
 def send_admin_otp(user, purpose="login"):
     code = "".join(secrets.choice(string.digits) for _ in range(6))
     challenge = secrets.token_urlsafe(32)
@@ -240,7 +249,7 @@ def send_admin_otp(user, purpose="login"):
     message = render_to_string("emails/admin_otp.html", {
         "user": user,
         "code": code,
-        "purpose": purpose,
+        "purpose": ADMIN_OTP_PURPOSE_LABELS.get(purpose, "verify this request"),
         "expires_minutes": ADMIN_OTP_EXPIRY_MINUTES,
     })
     connection = get_connection(timeout=getattr(settings, "EMAIL_TIMEOUT", 10))
@@ -1160,9 +1169,11 @@ def resend_verification(request):
             
             # Send email
             subject = 'Verify Your Email'
-            message = render_to_string('emails/verify_email.html', {
+            message = render_to_string('emails/verify_emails.html', {
                 'user': user,
-                'token': token
+                'token': token,
+                'site_url': getattr(settings, 'FRONTEND_BASE_URL', '').rstrip('/'),
+                'school': getattr(user, 'tenant', None),
             })
             
             send_mail(
