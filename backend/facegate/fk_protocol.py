@@ -172,6 +172,10 @@ def fk_device_api(request):
     dev_id = _header(request, "dev_id")
     trans_id = _header(request, "trans_id")
     if not dev_id or not request_code:
+        # Names only, never values - says which routing header got lost on
+        # the way in (nginx underscores_in_headers / proxy_set_header).
+        received = sorted(k[5:] for k in request.META if k.startswith("HTTP_"))
+        logger.warning("FK request without request_code/dev_id; headers received: %s", ", ".join(received))
         return HttpResponse(status=400)
 
     device = (

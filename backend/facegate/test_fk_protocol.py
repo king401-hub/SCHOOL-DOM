@@ -194,6 +194,15 @@ class FaceGateCommandTests(TestCase):
         self._run("enroll", "--device", DEV_ID, "--student", "CMD001")
         self.assertEqual(device.enrollments.count(), 2)
 
+    def test_an_unknown_class_lists_the_real_class_names(self):
+        from django.core.management.base import CommandError
+
+        self._run("register", "--school", "facegate_cmd_school", "--device", DEV_ID)
+        with self.assertRaises(CommandError) as ctx:
+            self._run("enroll", "--device", DEV_ID, "--class", "JSS 1")
+        self.assertIn("Classes it has", str(ctx.exception))
+        self.assertIn("(no class)", self._run("classes", "--school", "facegate_cmd_school"))
+
     def test_register_refuses_a_device_owned_by_another_school(self):
         other = SchoolTenant.objects.create(name="Other", schema_name="facegate_other_school")
         FaceGateDevice.objects.create(tenant=other, device_id=DEV_ID)

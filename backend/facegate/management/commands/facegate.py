@@ -4,6 +4,7 @@
     manage.py facegate enroll   --device <dev_id> (--all | --class "JSS 1" | --student <student_id> ...)
     manage.py facegate list     --device <dev_id>
     manage.py facegate schools
+    manage.py facegate classes  --school <schema_name>
 
 `list` prints each person's device number. On an FK-protocol terminal the
 face is enrolled on the device itself, typing that number as the user ID.
@@ -23,6 +24,9 @@ class Command(BaseCommand):
         sub = parser.add_subparsers(dest="action", required=True)
 
         sub.add_parser("schools", help="List schools and their schema names.")
+
+        cls = sub.add_parser("classes", help="List a school's classes and student counts.")
+        cls.add_argument("--school", required=True, help="School schema_name.")
 
         reg = sub.add_parser("register", help="Register a device to a school.")
         reg.add_argument("--school", required=True, help="School schema_name (see: facegate schools).")
@@ -51,6 +55,23 @@ class Command(BaseCommand):
     def _schools(self, options):
         for school in SchoolTenant.objects.order_by("name"):
             self.stdout.write(f"{school.schema_name:30} {school.name}")
+
+    def _class_counts(self, school):
+        from django.db.models import Count
+
+        return (
+            StudentProfile.objects.filter(user__tenant=school)
+            .values("current_class__name")
+            .annotate(total=Count("id"))
+            .order_by("current_class__name")
+        )
+
+    def _classes(self, options):
+        school = SchoolTenant.objects.filter(schema_name=options["school"]).first()
+        if school is None:
+            raise CommandError(f"No school with schema_name {options['school']!r}. Run: facegate schools")
+        for row in self._class_counts(school):
+            self.stdout.write(f"{row['total']:>5}  {row['current_class__name'] or '(no class)'}")
 
     def _register(self, options):
         school = SchoolTenant.objects.filter(schema_name=options["school"]).first()
@@ -85,7 +106,11 @@ class Command(BaseCommand):
             enroll_user_on_device(device, student.user)
             count += 1
         if not count:
-            raise CommandError("No matching students found in this school.")
+            names = [r["current_class__name"] or "(no class)" for r in self._class_counts(device.tenant)]
+            raise CommandError(
+                "No matching students found in this school. Classes it has: "
+                + (", ".join(f'"{n}"' for n in names) or "none - no students at all")
+            )
         self.stdout.write(self.style.SUCCESS(f"{count} student(s) are on {device.device_id}. Device numbers:"))
         self._list({"device": device.device_id})
 
