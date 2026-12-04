@@ -1,0 +1,101 @@
+"""Set up a face-gate terminal from the shell until there is a screen for it.
+
+    manage.py facegate register --school <schema_name> --device <dev_id> [--label "Main gate"]
+    manage.py facegate enroll   --device <dev_id> (--all | --class "JSS 1" | --student <student_id> ...)
+    manage.py facegate list     --device <dev_id>
+    manage.py facegate schools
+
+`list` prints each person's device number. On an FK-protocol terminal the
+face is enrolled on the device itself, typing that number as the user ID.
+"""
+from django.core.management.base import BaseCommand, CommandError
+
+from core.models import SchoolTenant
+from facegate.models import FaceGateDevice
+from facegate.services import enroll_user_on_device
+from users.models import StudentProfile
+
+
+class Command(BaseCommand):
+    help = "Register a face-gate device, enrol students on it, and list device numbers."
+
+    def add_arguments(self, parser):
+        sub = parser.add_subparsers(dest="action", required=True)
+
+        sub.add_parser("schools", help="List schools and their schema names.")
+
+        reg = sub.add_parser("register", help="Register a device to a school.")
+        reg.add_argument("--school", required=True, help="School schema_name (see: facegate schools).")
+        reg.add_argument("--device", required=True, help="The device's dev_id / serial.")
+        reg.add_argument("--label", default="", help="A name, e.g. 'Main gate'.")
+
+        enr = sub.add_parser("enroll", help="Allocate device numbers to students.")
+        enr.add_argument("--device", required=True)
+        group = enr.add_mutually_exclusive_group(required=True)
+        group.add_argument("--all", action="store_true", help="Every student in the school.")
+        group.add_argument("--class", dest="class_name", help="Students whose class name matches (case-insensitive).")
+        group.add_argument("--student", nargs="+", help="One or more student IDs or admission numbers.")
+
+        lst = sub.add_parser("list", help="Show who is on the device and their device numbers.")
+        lst.add_argument("--device", required=True)
+
+    def handle(self, *args, **options):
+        getattr(self, f"_{options['action']}")(options)
+
+    def _device(self, dev_id):
+        device = FaceGateDevice.objects.select_related("tenant").filter(device_id=dev_id).first()
+        if device is None:
+            raise CommandError(f"Device {dev_id} is not registered. Run: facegate register --school ... --device {dev_id}")
+        return device
+
+    def _schools(self, options):
+        for school in SchoolTenant.objects.order_by("name"):
+            self.stdout.write(f"{school.schema_name:30} {school.name}")
+
+    def _register(self, options):
+        school = SchoolTenant.objects.filter(schema_name=options["school"]).first()
+        if school is None:
+            raise CommandError(f"No school with schema_name {options['school']!r}. Run: facegate schools")
+        dev_id = options["device"].strip()
+        other = FaceGateDevice.objects.filter(device_id=dev_id).exclude(tenant=school).first()
+        if other:
+            raise CommandError(f"Device {dev_id} is already registered to {other.tenant.name}.")
+        device, created = FaceGateDevice.objects.get_or_create(
+            tenant=school, device_id=dev_id, defaults={"label": options["label"]},
+        )
+        if not created and options["label"]:
+            FaceGateDevice.objects.filter(pk=device.pk).update(label=options["label"])
+        if not device.is_active:
+            FaceGateDevice.objects.filter(pk=device.pk).update(is_active=True)
+        verb = "Registered" if created else "Already registered"
+        self.stdout.write(self.style.SUCCESS(f"{verb}: {dev_id} -> {school.name}"))
+
+    def _enroll(self, options):
+        device = self._device(options["device"])
+        students = StudentProfile.objects.filter(user__tenant=device.tenant).select_related("user", "current_class")
+        if options["class_name"]:
+            students = students.filter(current_class__name__iexact=options["class_name"].strip())
+        elif options["student"]:
+            wanted = [s.strip() for s in options["student"]]
+            students = students.filter(student_id__in=wanted) | students.filter(admission_number__in=wanted)
+        students = students.order_by("current_class__name", "user__last_name", "user__first_name")
+
+        count = 0
+        for student in students:
+            enroll_user_on_device(device, student.user)
+            count += 1
+        if not count:
+            raise CommandError("No matching students found in this school.")
+        self.stdout.write(self.style.SUCCESS(f"{count} student(s) are on {device.device_id}. Device numbers:"))
+        self._list({"device": device.device_id})
+
+    def _list(self, options):
+        device = self._device(options["device"])
+        rows = device.enrollments.select_related("user", "user__student_profile", "user__student_profile__current_class")
+        rows = rows.order_by("device_employee_number")
+        self.stdout.write(f"{'No.':>5}  {'Status':12} {'Class':14} Name")
+        for row in rows:
+            profile = getattr(row.user, "student_profile", None)
+            klass = getattr(getattr(profile, "current_class", None), "name", "") if profile else ""
+            name = row.user.get_full_name() or row.user.email
+            self.stdout.write(f"{row.device_employee_number:>5}  {row.status:12} {klass[:14]:14} {name}")

@@ -383,6 +383,32 @@ def _device_for_admin(request, device_pk):
     return device, None
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_list_enrollments(request, device_pk):
+    """Who is on this device, and under which device number. On an FK-protocol
+    terminal the face is captured on the device itself, so the operator types
+    this number in as the person's user ID there (see fk_protocol.py)."""
+    device, error = _device_for_admin(request, device_pk)
+    if error:
+        return error
+    rows = (
+        device.enrollments.select_related('user', 'user__student_profile')
+        .order_by('device_employee_number')
+    )
+    enrollments = []
+    for row in rows:
+        profile = getattr(row.user, 'student_profile', None)
+        enrollments.append({
+            'device_number': row.device_employee_number,
+            'name': row.user.get_full_name() or row.user.email,
+            'student_id': getattr(profile, 'student_id', '') if profile else '',
+            'admission_number': getattr(profile, 'admission_number', '') if profile else '',
+            'status': row.status,
+        })
+    return Response({'success': True, 'device_id': device.device_id, 'enrollments': enrollments})
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def admin_bulk_enroll(request, device_pk):
