@@ -14,10 +14,17 @@ path an RFID gate tap takes.
 
 ## 1. nginx on port 8001
 
-The device puts its routing in headers with underscores (`request_code`,
-`dev_id`, `trans_id`). By default nginx drops headers with underscores, and so
-does gunicorn. The block below turns them on in nginx and re-sends them under
-dash names.
+Two device quirks have to be handled here:
+
+- **Underscore headers.** The device puts its routing in headers with
+  underscores (`request_code`, `dev_id`, `trans_id`). By default nginx drops
+  headers with underscores, and so does gunicorn. The block below turns them
+  on in nginx and re-sends them under dash names. The originals are blanked
+  so they don't reach gunicorn.
+- **Duplicate `Content-Type`.** The device sends `Content-Type` twice. gunicorn
+  rejects that with a 400 before Django runs, and logs it as
+  `Invalid HTTP Header: 'CONTENT-TYPE'`. Setting the header in nginx sends
+  exactly one copy. This was confirmed against the real unit on 2026-12-04.
 
 Create `/etc/nginx/sites-available/schooldom-facegate`:
 
@@ -33,9 +40,15 @@ server {
         proxy_set_header Host schooldom.academy;
         proxy_set_header X-Forwarded-Host schooldom.academy;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Content-Type "application/octet-stream";
         proxy_set_header X-FK-Request-Code $http_request_code;
         proxy_set_header X-FK-Dev-Id $http_dev_id;
         proxy_set_header X-FK-Trans-Id $http_trans_id;
+        proxy_set_header request_code "";
+        proxy_set_header dev_id "";
+        proxy_set_header trans_id "";
+        proxy_set_header blk_no "";
+        proxy_set_header blk_len "";
         proxy_read_timeout 60s;
     }
 }
