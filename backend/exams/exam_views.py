@@ -2236,3 +2236,105 @@ def unpublish_attempt_result(request, attempt_id):
     attempt.results_published_by = None
     attempt.save(update_fields=["results_published_at", "results_published_by", "updated_at"])
     return Response({"success": True, "message": "Result hidden from the student again."})
+
+
+def _publishable_attempts_qs(user, exam_id=None):
+    """Attempts the given user could bulk-publish - the same scope
+    _theory_gradable_attempts_qs grants (own exams for a teacher, whole
+    tenant for an admin), narrowed to results actually awaiting release,
+    and optionally to one exam."""
+    qs = _theory_gradable_attempts_qs(user).filter(is_submitted=True, results_published_at__isnull=True)
+    if exam_id:
+        qs = qs.filter(exam_id=exam_id)
+    return qs
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def publish_all_preview(request):
+    """Counts for the confirmation step before a bulk publish - how many
+    results would actually be released versus held back for ungraded
+    theory - without publishing anything. exam_id narrows to one exam;
+    omitted, it's every exam the caller can see."""
+    from django.db.models import Exists, OuterRef
+
+    role = getattr(request.user, "role", "")
+    if role not in THEORY_GRADING_ROLES:
+        return Response(
+            {"success": False, "message": "Only teachers and administrators can publish results."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    exam_id = request.GET.get("exam_id") or None
+    pending_answers = StudentAnswer.objects.filter(
+        attempt=OuterRef("pk"), question__question_type__in=Question.THEORY_TYPES, score__isnull=True,
+    )
+    qs = _publishable_attempts_qs(request.user, exam_id).annotate(needs_grading=Exists(pending_answers))
+    total = qs.count()
+    needs_grading = qs.filter(needs_grading=True).count()
+    return Response({
+        "success": True,
+        "total_unpublished": total,
+        "ready_to_publish": total - needs_grading,
+        "needs_theory_grading": needs_grading,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def publish_all_results(request):
+    """Release every submitted-but-unpublished result the caller can see -
+    one exam if exam_id is given, every exam in scope otherwise. Runs the
+    exact same per-attempt steps publish_attempt_result does (finalize
+    theory grading, sync to the subject score, stamp the published fields),
+    just looped one attempt at a time, so this never diverges from the
+    single-result endpoint's own rules about what is allowed to publish.
+
+    One attempt failing unexpectedly (a weird data row) is counted and
+    skipped rather than aborting the whole batch - with results in the
+    hundreds or thousands, losing the rest over one bad row would be worse.
+    """
+    role = getattr(request.user, "role", "")
+    if role not in THEORY_GRADING_ROLES:
+        return Response(
+            {"success": False, "message": "Only teachers and administrators can publish results."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    exam_id = request.data.get("exam_id") or None
+    attempts = list(
+        _publishable_attempts_qs(request.user, exam_id)
+        .select_related("exam__subject", "exam__class_group", "student")
+    )
+
+    published = 0
+    skipped_needs_grading = 0
+    errors = 0
+    now = timezone.now()
+    for attempt in attempts:
+        if _attempt_needs_theory_grading(attempt):
+            skipped_needs_grading += 1
+            continue
+        try:
+            _publish_theory_grades(attempt)
+            _sync_attempt_to_subject_score(attempt, request.user)
+            attempt.results_published_at = now
+            attempt.results_published_by = request.user
+            attempt.save(update_fields=["results_published_at", "results_published_by", "updated_at"])
+            published += 1
+        except Exception:
+            errors += 1
+
+    message = f"Published {published} result{'' if published == 1 else 's'} to students."
+    if skipped_needs_grading:
+        message += f" Skipped {skipped_needs_grading} still awaiting theory grading."
+    if errors:
+        message += f" {errors} could not be published and were left as-is."
+
+    return Response({
+        "success": True,
+        "message": message,
+        "published_count": published,
+        "skipped_needs_grading": skipped_needs_grading,
+        "error_count": errors,
+    })

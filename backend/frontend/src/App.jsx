@@ -8962,6 +8962,31 @@ function AdminShell({ session, currentPath, onNavigate, onSignOut, themePreferen
     [addAdminNotification, loadScreen, session]
   );
 
+  const handlePublishAllResultsPreview = useCallback(
+    async (examId) => {
+      const query = examId ? `?exam_id=${encodeURIComponent(examId)}` : "";
+      return requestJson(session, "GET", `/api/exams/attempt/publish-all/preview/${query}`);
+    },
+    [session]
+  );
+
+  const handlePublishAllResults = useCallback(
+    async (examId) => {
+      const result = await requestJson(session, "POST", "/api/exams/attempt/publish-all/", examId ? { exam_id: examId } : {});
+      addAdminNotification({
+        category: "Exams",
+        module: "CBT Results",
+        action: result?.message || "Published results in bulk.",
+        status: "Published",
+        priority: "High",
+        tone: "success",
+      });
+      await Promise.all([loadScreen("/exams", true), loadScreen("/dashboard", true)]);
+      return result;
+    },
+    [addAdminNotification, loadScreen, session]
+  );
+
   const handleDatabaseImportUpload = useCallback(
     async (payload) => {
       const result = await requestJson(session, "POST", "/api/app/database-imports/", payload);
@@ -9881,6 +9906,8 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
         onLoadGradingScales={handleLoadGradingScales}
         onSaveGradingScale={handleSaveGradingScale}
         onDeleteGradingScale={handleDeleteGradingScale}
+        onPublishAllPreview={handlePublishAllResultsPreview}
+        onPublishAll={handlePublishAllResults}
       />
     );
   } else if (activePath === "/timetables") {

@@ -5092,7 +5092,7 @@ function AdminGradingSystemPanel({ onLoad, onSave, onDelete }) {
   );
 }
 
-function AdminExamResultsScreen({ data = {}, loading, error, onRetry, onUpload, onDeleteResult, onDeleteExam, session, onCreateExam, onUpdateExam, onCreateExamGroup, onLoadGradingScales, onSaveGradingScale, onDeleteGradingScale }) {
+function AdminExamResultsScreen({ data = {}, loading, error, onRetry, onUpload, onDeleteResult, onDeleteExam, session, onCreateExam, onUpdateExam, onCreateExamGroup, onLoadGradingScales, onSaveGradingScale, onDeleteGradingScale, onPublishAllPreview, onPublishAll }) {
   const results = data?.exam_results || data?.submitted_results || data?.cbt_results || data?.results || [];
   const autoSubmissions = data?.auto_submitted_exams || data?.auto_submissions || [];
   const exams = data?.exams || data?.available_exams || [];
@@ -5154,6 +5154,11 @@ function AdminExamResultsScreen({ data = {}, loading, error, onRetry, onUpload, 
   const [deleteExamBusyId, setDeleteExamBusyId] = useState("");
   const [deleteExamError, setDeleteExamError] = useState("");
   const [deleteExamFeedback, setDeleteExamFeedback] = useState("");
+  const [publishAllExamId, setPublishAllExamId] = useState("all");
+  const [publishAllPreview, setPublishAllPreview] = useState(null);
+  const [publishAllBusy, setPublishAllBusy] = useState(false);
+  const [publishAllError, setPublishAllError] = useState("");
+  const [publishAllFeedback, setPublishAllFeedback] = useState("");
   const fileInputRef = useRef(null);
   const [confirm, confirmDialog] = useConfirm();
   const hasAttemptedDraftResumeRef = useRef(false);
@@ -5692,6 +5697,48 @@ function AdminExamResultsScreen({ data = {}, loading, error, onRetry, onUpload, 
     }
   };
 
+  const loadPublishAllPreview = async () => {
+    setPublishAllBusy(true);
+    setPublishAllError("");
+    setPublishAllFeedback("");
+    try {
+      const result = await onPublishAllPreview?.(publishAllExamId === "all" ? null : publishAllExamId);
+      setPublishAllPreview(result);
+    } catch (previewError) {
+      setPublishAllError(previewError.message || "Could not check unpublished results.");
+      setPublishAllPreview(null);
+    } finally {
+      setPublishAllBusy(false);
+    }
+  };
+
+  const handlePublishAllClick = async () => {
+    if (!publishAllPreview) return;
+    const examLabel = publishAllExamId === "all"
+      ? "all exams"
+      : (exams.find((exam) => String(exam.id || exam.exam_id) === String(publishAllExamId))?.title || "this exam");
+    const ok = await confirm({
+      title: "Publish All Results",
+      message: `Publish ${publishAllPreview.ready_to_publish} result(s) for ${examLabel}? Every affected student will immediately see their score on their own dashboard, and it is added to their report card and broadsheet as a draft. There is no bulk undo - taking one back afterward means unpublishing it individually.`,
+      confirmLabel: "Yes, publish all",
+      danger: true,
+    });
+    if (!ok) return;
+    setPublishAllBusy(true);
+    setPublishAllError("");
+    setPublishAllFeedback("");
+    try {
+      const result = await onPublishAll?.(publishAllExamId === "all" ? null : publishAllExamId);
+      setPublishAllFeedback(result?.message || "Results published.");
+      setPublishAllPreview(null);
+      onRetry?.();
+    } catch (publishAllActionError) {
+      setPublishAllError(publishAllActionError.message || "Could not publish results.");
+    } finally {
+      setPublishAllBusy(false);
+    }
+  };
+
   const renderScoreBlock = (row) => {
     const rawScore = row.score ?? row.obtained;
     const scoreValue = typeof rawScore === "number" ? rawScore : rawScore || "-";
@@ -5943,6 +5990,61 @@ function AdminExamResultsScreen({ data = {}, loading, error, onRetry, onUpload, 
           />
         </div>
       ) : null}
+
+      {activeView === "results" ? <article className="app-panel">
+        <div className="panel-head">
+          <h3>Publish All Results</h3>
+          <small>
+            A submitted CBT result stays hidden from the student (and off their report card) until someone
+            publishes it. Publish one at a time from the table below, or in bulk here.
+          </small>
+        </div>
+        <div className="panel-form">
+          <div className="panel-form-grid">
+            <label className="panel-field">
+              Exam
+              <select
+                value={publishAllExamId}
+                onChange={(event) => {
+                  setPublishAllExamId(event.target.value);
+                  setPublishAllPreview(null);
+                  setPublishAllFeedback("");
+                  setPublishAllError("");
+                }}
+              >
+                <option value="all">All exams</option>
+                {exams.map((exam) => (
+                  <option key={exam.id || exam.exam_id} value={exam.id || exam.exam_id}>
+                    {exam.title || exam.name || `Exam ${exam.id || exam.exam_id}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {publishAllError ? <p className="form-feedback error">{publishAllError}</p> : null}
+          {publishAllFeedback ? <p className="form-feedback success">{publishAllFeedback}</p> : null}
+          {publishAllPreview ? (
+            <p className="field-note">
+              {publishAllPreview.total_unpublished} unpublished result{publishAllPreview.total_unpublished === 1 ? "" : "s"} found
+              {publishAllExamId === "all" ? " across all exams" : " for this exam"}, {publishAllPreview.ready_to_publish} ready
+              to publish now{publishAllPreview.needs_theory_grading ? `, ${publishAllPreview.needs_theory_grading} held back pending theory grading` : ""}.
+            </p>
+          ) : null}
+          <div className="panel-form-actions">
+            <button type="button" className="btn-secondary" onClick={loadPublishAllPreview} disabled={publishAllBusy}>
+              {publishAllBusy ? <><Spinner size={14} /> Checking...</> : "Check unpublished results"}
+            </button>
+            <button
+              type="button"
+              onClick={handlePublishAllClick}
+              disabled={publishAllBusy || !publishAllPreview || !publishAllPreview.ready_to_publish}
+              title={publishAllPreview && !publishAllPreview.ready_to_publish ? "Nothing here is ready to publish" : undefined}
+            >
+              {publishAllBusy ? <><Spinner size={14} /> Working...</> : "Publish All"}
+            </button>
+          </div>
+        </div>
+      </article> : null}
 
       {activeView === "results" ? <article className="app-panel">
         <div className="panel-head">

@@ -1340,6 +1340,134 @@ class PublishAttemptResultTests(TestCase):
         self.assertIsNotNone(self.attempt.results_published_at)
 
 
+class PublishAllResultsTests(TestCase):
+    """The bulk "Publish All" action a school uses to release a pile of
+    submitted results at once instead of opening every submission one by
+    one. It must behave exactly like publish-result per attempt - skip
+    anything still needing theory grading rather than failing the whole
+    batch - and stay scoped to what the caller can see.
+    """
+
+    def setUp(self):
+        self.school = SchoolTenant.objects.create(
+            name="Publish All School", schema_name="publish_all_school", is_active=True
+        )
+        self.legacy_tenant = Tenant.objects.create(name=self.school.name, slug=self.school.schema_name)
+        GradeScale.objects.create(
+            tenant=self.legacy_tenant, letter="A", min_percentage=60, max_percentage=100, remark="Excellent"
+        )
+        self.admin = User.objects.create_user(
+            email="admin@publishall.edu", password="AdminPass123", role="school_admin",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        self.school_class = Class.objects.create(tenant=self.legacy_tenant, name="JSS 1", section="A")
+        self.subject = Subject.objects.create(name="Mathematics", code="MTH", tenant=self.legacy_tenant)
+
+        self.exam_a = Exam.objects.create(
+            title="Exam A", teacher=self.admin, subject=self.subject, class_group=self.school_class,
+            start_date=timezone.now() - timedelta(minutes=5),
+            end_date=timezone.now() + timedelta(hours=1),
+            duration_minutes=60, exam_format="objective", is_published=True, tenant=self.legacy_tenant,
+        )
+        self.exam_b = Exam.objects.create(
+            title="Exam B", teacher=self.admin, subject=self.subject, class_group=self.school_class,
+            start_date=timezone.now() - timedelta(minutes=5),
+            end_date=timezone.now() + timedelta(hours=1),
+            duration_minutes=60, exam_format="mixed", is_published=True, tenant=self.legacy_tenant,
+        )
+        self.objective_a = Question.objects.create(
+            question_type="mcq", text="2 + 2?", points=50,
+            options=["3", "4", "5", "6"], correct_answer="4", tenant=self.legacy_tenant,
+        )
+        self.exam_a.questions.set([self.objective_a])
+        self.objective_b = Question.objects.create(
+            question_type="mcq", text="3 + 3?", points=30,
+            options=["5", "6", "7", "8"], correct_answer="6", tenant=self.legacy_tenant,
+        )
+        self.theory_b = Question.objects.create(
+            question_type="essay", text="Explain addition.", points=20, tenant=self.legacy_tenant,
+        )
+        self.exam_b.questions.set([self.objective_b, self.theory_b])
+
+        def make_student(student_id, email):
+            user = User.objects.create_user(
+                email=email, password="StudentPass123", first_name="Student", last_name=student_id,
+                role="student", tenant=self.school, is_active=True, is_verified=True,
+            )
+            StudentProfile.objects.create(
+                user=user, student_id=student_id, admission_number=f"ADM-{student_id}",
+                admission_date=timezone.now().date(), guardian_name="Guardian", guardian_relation="Parent",
+                current_class=self.school_class,
+            )
+            return user
+
+        self.student_ready = make_student("PUB-A", "ready@publishall.edu")
+        self.student_pending = make_student("PUB-B", "pending@publishall.edu")
+
+        self.attempt_ready = ExamAttempt.objects.create(
+            exam=self.exam_a, student=self.student_ready, is_submitted=True,
+            score=50, total_points=50, end_time=timezone.now(), tenant=self.legacy_tenant,
+        )
+        StudentAnswer.objects.create(
+            attempt=self.attempt_ready, question=self.objective_a, selected_options=1,
+            is_correct=True, score=50, tenant=self.legacy_tenant,
+        )
+
+        self.attempt_pending = ExamAttempt.objects.create(
+            exam=self.exam_b, student=self.student_pending, is_submitted=True,
+            score=30, total_points=50, end_time=timezone.now(), tenant=self.legacy_tenant,
+        )
+        StudentAnswer.objects.create(
+            attempt=self.attempt_pending, question=self.objective_b, selected_options=1,
+            is_correct=True, score=30, tenant=self.legacy_tenant,
+        )
+        StudentAnswer.objects.create(
+            attempt=self.attempt_pending, question=self.theory_b, answer_text="You add them.",
+            is_correct=None, score=None, tenant=self.legacy_tenant,
+        )
+
+        cache.clear()
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+
+    def test_preview_counts_ready_and_needs_grading_separately(self):
+        response = self.client.get("/api/exams/attempt/publish-all/preview/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["total_unpublished"], 2)
+        self.assertEqual(response.data["ready_to_publish"], 1)
+        self.assertEqual(response.data["needs_theory_grading"], 1)
+
+    def test_publish_all_releases_ready_attempts_and_skips_ungraded_theory(self):
+        response = self.client.post("/api/exams/attempt/publish-all/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["published_count"], 1)
+        self.assertEqual(response.data["skipped_needs_grading"], 1)
+
+        self.attempt_ready.refresh_from_db()
+        self.attempt_pending.refresh_from_db()
+        self.assertIsNotNone(self.attempt_ready.results_published_at)
+        self.assertIsNone(self.attempt_pending.results_published_at)
+
+        self.client.force_authenticate(self.student_ready)
+        response = self.client.get(f"/api/exams/result/{self.attempt_ready.id}/")
+        self.assertTrue(response.data["is_published"])
+
+    def test_publish_all_can_be_scoped_to_one_exam(self):
+        response = self.client.post("/api/exams/attempt/publish-all/", {"exam_id": self.exam_b.id})
+        self.assertEqual(response.status_code, 200)
+        # Exam B's only attempt still needs grading, so nothing there is publishable.
+        self.assertEqual(response.data["published_count"], 0)
+        self.assertEqual(response.data["skipped_needs_grading"], 1)
+
+        self.attempt_ready.refresh_from_db()
+        self.assertIsNone(self.attempt_ready.results_published_at)
+
+    def test_students_cannot_bulk_publish(self):
+        self.client.force_authenticate(self.student_ready)
+        response = self.client.post("/api/exams/attempt/publish-all/")
+        self.assertEqual(response.status_code, 403)
+
+
 class CentralQuestionBankImportTests(TestCase):
     """Covers the JAMB/WAEC/NECO central-bank random-import endpoint: hides the real
     count, rejects requests bigger than what's available, and never repeats a question
