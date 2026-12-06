@@ -36,10 +36,15 @@ Django's runserver does too. In production nginx re-sends them as
 X-FK-Request-Code / X-FK-Dev-Id / X-FK-Trans-Id (see
 backend/facegate/docs/fk-device-setup.md). Both spellings are read here.
 
-No command push yet (SET_TIME, user sync, door open): this protocol's
-command format hasn't been captured from the hardware, so receive_cmd is
-answered "no command". People are enrolled on the device itself, using the
-device number SchoolDom allocated to them (admin_list_enrollments).
+  send_cmd_result       the outcome of a command we handed over: trans_id
+                        (our FaceGateCommand pk) + cmd_return_code header
+
+Commands (fk_commands.py): a queued FaceGateCommand is handed over in the
+reply to receive_cmd - `cmd_code` and `trans_id` headers plus a framed JSON
+body - instead of "no command". That is how enrolled students' names and
+numbers get onto the terminal (SET_USER_INFO), how they are removed
+(DELETE_USER), and how a drifting clock is corrected (SET_TIME, queued
+automatically when fk_time is more than CLOCK_SKEW_WARNING off).
 """
 import json
 import logging
@@ -51,6 +56,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from . import fk_commands
 from .models import FaceGateDevice, FaceGateEnrollment
 from .services import _school_tzinfo, record_checkin
 
@@ -82,13 +88,16 @@ def parse_body(raw):
     return data if isinstance(data, dict) else None
 
 
-def build_reply(trans_id, response_code="OK", status=200):
-    payload = json.dumps({"response_code": response_code}).encode("utf-8") + b"\x00"
+def build_reply(trans_id, response_code="OK", status=200, cmd_code="", body_json=None):
+    """Framed reply. With cmd_code, body_json is the command's parameters
+    (the firmware reads them from block 0, so the framing matters)."""
+    content = body_json if cmd_code else {"response_code": response_code}
+    payload = json.dumps(content, ensure_ascii=False).encode("utf-8") + b"\x00"
     body = struct.pack("<I", len(payload)) + payload
     response = HttpResponse(body, content_type="application/octet-stream", status=status)
     response["response_code"] = response_code
-    response["trans_id"] = trans_id
-    response["cmd_code"] = ""
+    response["trans_id"] = str(trans_id)
+    response["cmd_code"] = cmd_code
     response["blk_no"] = "0"
     response["blk_len"] = str(len(body))
     return response
@@ -131,9 +140,37 @@ def _handle_glog(device, data):
     record_checkin(device, enrollment, occurred_at)
 
 
+def biometric_kinds(enroll_data_array):
+    """FK backup numbers -> readable kinds: 0-9 fingerprints, 10 password,
+    11 card, 12 face, 13-19 palm vein (FK SDK numbering). Anything else is
+    kept as "type<N>" so an unexpected capture is still visible."""
+    kinds = []
+    for item in enroll_data_array or []:
+        try:
+            number = int(item.get("backup_number"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if 0 <= number <= 9:
+            kind = "finger"
+        elif number == 10:
+            kind = "password"
+        elif number == 11:
+            kind = "card"
+        elif number == 12:
+            kind = "face"
+        elif 13 <= number <= 19:
+            kind = "palm"
+        else:
+            kind = f"type{number}"
+        if kind not in kinds:
+            kinds.append(kind)
+    return kinds
+
+
 def _handle_enroll_data(device, data):
-    """A face/finger captured on the device keypad for this user_id - mark
-    the matching enrolment synced. The template itself is never stored."""
+    """A face/palm/finger captured on the device for this user_id - mark
+    the matching enrolment synced and note what was captured. The template
+    itself is never stored."""
     enrollment = _enrollment(device, data.get("user_id"))
     if enrollment is None:
         logger.info(
@@ -141,8 +178,13 @@ def _handle_enroll_data(device, data):
             device.device_id, data.get("user_id"), str(data.get("user_name") or "")[:40],
         )
         return
+    kinds = [k for k in (enrollment.biometrics or "").split(",") if k]
+    for kind in biometric_kinds(data.get("enroll_data_array")):
+        if kind not in kinds:
+            kinds.append(kind)
     FaceGateEnrollment.objects.filter(pk=enrollment.pk).update(
-        status=FaceGateEnrollment.STATUS_SYNCED, error_message="", updated_at=timezone.now(),
+        status=FaceGateEnrollment.STATUS_SYNCED, error_message="",
+        biometrics=",".join(kinds)[:64], updated_at=timezone.now(),
     )
 
 
@@ -158,11 +200,27 @@ def _handle_receive_cmd(device, data):
 
     device_now = parse_io_time(device.tenant, data.get("fk_time"))
     if device_now is not None and abs(device_now - timezone.now()) > CLOCK_SKEW_WARNING:
+        queued = fk_commands.queue_set_time(device)
         logger.warning(
-            "FK device %s clock is off by %s - check-ins will be stamped wrong; set the date, "
-            "time and time zone on the terminal",
+            "FK device %s clock is off by %s - %s",
             device.device_id, abs(device_now - timezone.now()),
+            "queued a clock sync" if queued else "a clock sync was already sent recently",
         )
+
+
+def _handle_cmd_result(device, request, trans_id):
+    """The device reporting how a command we handed it went. Results bigger
+    than one block arrive in pieces (blk_no 1..n, then 0); we never ask for
+    anything that large, so a non-final piece is simply acknowledged."""
+    blk_no = _header(request, "blk_no")
+    if blk_no not in ("", "0"):
+        return
+    return_code = _header(request, "cmd_return_code")
+    if not return_code:
+        # nginx not yet forwarding X-FK-Cmd-Return-Code (fk-device-setup.md).
+        logger.warning("FK device %s: send_cmd_result without cmd_return_code; assuming OK", device.device_id)
+        return_code = "OK"
+    fk_commands.apply_result(device, trans_id, return_code)
 
 
 @csrf_exempt
@@ -196,7 +254,15 @@ def fk_device_api(request):
         _handle_enroll_data(device, data)
     elif request_code == "receive_cmd":
         _handle_receive_cmd(device, data)
-        return build_reply(trans_id, "ERROR_NO_CMD")
+        command = fk_commands.next_command(device)
+        if command is None:
+            return build_reply(trans_id, "ERROR_NO_CMD")
+        return build_reply(
+            command.pk, "OK", cmd_code=command.cmd_code,
+            body_json=fk_commands.command_body(device, command),
+        )
+    elif request_code == "send_cmd_result":
+        _handle_cmd_result(device, request, trans_id)
     else:
         logger.info("FK device %s sent unhandled request_code %r", device.device_id, request_code)
 

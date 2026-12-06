@@ -40,6 +40,13 @@ SKIP_PATHS = frozenset(
         # an actively wrong repeated action, but is skipped too since they
         # all share one URL.
         "/api/facegate/device_api/",
+        # The FK-protocol terminals' endpoint. Same problem, and worse: the
+        # routing (request_code, dev_id, trans_id) is in headers that are not
+        # part of this fingerprint, so two terminals sending the same poll
+        # body would be answered with each other's cached replies, and a
+        # command queued a moment after a "no command" poll would stay hidden
+        # until the TTL expired.
+        "/api/facegate/fk/",
     }
 )
 

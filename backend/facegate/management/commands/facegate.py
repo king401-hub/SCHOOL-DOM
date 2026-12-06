@@ -3,16 +3,21 @@
     manage.py facegate register --school <schema_name> --device <dev_id> [--label "Main gate"]
     manage.py facegate enroll   --device <dev_id> (--all | --class "JSS 1" | --student <student_id> ...)
     manage.py facegate list     --device <dev_id>
+    manage.py facegate push     --device <dev_id>   (send names still waiting / failed)
+    manage.py facegate synctime --device <dev_id>
     manage.py facegate schools
     manage.py facegate classes  --school <schema_name>
 
-`list` prints each person's device number. On an FK-protocol terminal the
-face is enrolled on the device itself, typing that number as the user ID.
+`list` prints each person's device number. On an FK-protocol terminal,
+enrolling also pushes each name + number to the terminal, so the operator
+just picks the person there and captures their face / palm / finger.
 """
 from django.core.management.base import BaseCommand, CommandError
 
 from core.models import SchoolTenant
 from facegate.models import FaceGateDevice
+from facegate import fk_commands
+from facegate.models import FaceGateEnrollment
 from facegate.services import enroll_user_on_device
 from users.models import StudentProfile
 
@@ -42,6 +47,12 @@ class Command(BaseCommand):
 
         lst = sub.add_parser("list", help="Show who is on the device and their device numbers.")
         lst.add_argument("--device", required=True)
+
+        push = sub.add_parser("push", help="Queue names that never reached the terminal (FK only).")
+        push.add_argument("--device", required=True)
+
+        sync = sub.add_parser("synctime", help="Set the terminal's clock from the server (FK only).")
+        sync.add_argument("--device", required=True)
 
     def handle(self, *args, **options):
         getattr(self, f"_{options['action']}")(options)
@@ -114,13 +125,33 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"{count} student(s) are on {device.device_id}. Device numbers:"))
         self._list({"device": device.device_id})
 
+    def _push(self, options):
+        device = self._device(options["device"])
+        queued = 0
+        rows = device.enrollments.filter(
+            status__in=[FaceGateEnrollment.STATUS_PENDING_ADD, FaceGateEnrollment.STATUS_FAILED],
+        ).select_related("user", "device")
+        for enrollment in rows:
+            if enrollment.status == FaceGateEnrollment.STATUS_FAILED:
+                command = fk_commands.retry_user_push(enrollment)
+            else:
+                command = fk_commands.queue_user_push(enrollment)
+            queued += 1 if command else 0
+        self.stdout.write(self.style.SUCCESS(f"{queued} name(s) queued; the terminal takes them on its next polls."))
+
+    def _synctime(self, options):
+        device = self._device(options["device"])
+        queued = fk_commands.queue_set_time(device, force=True)
+        self.stdout.write(self.style.SUCCESS("Clock sync queued." if queued else "A clock sync is already waiting."))
+
     def _list(self, options):
         device = self._device(options["device"])
         rows = device.enrollments.select_related("user", "user__student_profile", "user__student_profile__current_class")
         rows = rows.order_by("device_employee_number")
-        self.stdout.write(f"{'No.':>5}  {'Status':12} {'Class':14} Name")
+        self.stdout.write(f"{'No.':>5}  {'Status':12} {'Class':14} {'Captured':14} Name")
         for row in rows:
             profile = getattr(row.user, "student_profile", None)
             klass = getattr(getattr(profile, "current_class", None), "name", "") if profile else ""
             name = row.user.get_full_name() or row.user.email
-            self.stdout.write(f"{row.device_employee_number:>5}  {row.status:12} {klass[:14]:14} {name}")
+            captured = (row.biometrics or "-")[:14]
+            self.stdout.write(f"{row.device_employee_number:>5}  {row.status:12} {klass[:14]:14} {captured:14} {name}")

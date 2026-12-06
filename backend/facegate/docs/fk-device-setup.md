@@ -44,6 +44,9 @@ server {
         proxy_set_header X-FK-Request-Code $http_request_code;
         proxy_set_header X-FK-Dev-Id $http_dev_id;
         proxy_set_header X-FK-Trans-Id $http_trans_id;
+        proxy_set_header X-FK-Cmd-Return-Code $http_cmd_return_code;
+        proxy_set_header X-FK-Blk-No $http_blk_no;
+        proxy_set_header cmd_return_code "";
         proxy_set_header request_code "";
         proxy_set_header dev_id "";
         proxy_set_header trans_id "";
@@ -54,6 +57,11 @@ server {
 }
 ```
 
+The two `X-FK-Cmd-Return-Code` / `X-FK-Blk-No` lines carry the device's
+answer to a pushed command (OK or an error). Without them every result is
+assumed OK. If the site already exists, add those lines and
+`nginx -t && systemctl reload nginx`.
+
 Link it into `sites-enabled`, then check and reload:
 `ln -s ../sites-available/schooldom-facegate /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx`.
 
@@ -61,24 +69,34 @@ Keep the firewall rule that lets only the school's public IP reach port 8001
 (`ufw allow from <school-ip> to any port 8001 proto tcp`). The device ID is
 the only credential this protocol sends.
 
-## 2. Register the device and allocate device numbers
+## 2. Register the device and enrol students
+
+Easiest: the SchoolDom Superadmin Panel, **Face Gates** screen. Register the
+terminal (serial number + school), pick a class and press **Push this class**.
+Shell equivalent:
 
 ```
 ./venv/bin/python manage.py facegate schools
 ./venv/bin/python manage.py facegate register --school <schema_name> --device 02016C4DBD292FCC --label "Main gate"
-./venv/bin/python manage.py facegate enroll --device 02016C4DBD292FCC --class "JSS 1"   # or --all, or --student ID ...
+./venv/bin/python manage.py facegate enroll --device 02016C4DBD292FCC --class "JSS 3"   # or --all, or --student ID ...
+./venv/bin/python manage.py facegate push --device 02016C4DBD292FCC   # names enrolled before pushing existed
 ./venv/bin/python manage.py facegate list --device 02016C4DBD292FCC
 ```
 
-The `enroll` command does not push faces to the device. It gives each student
-a device number.
+Enrolling gives each student a device number and queues a `SET_USER_INFO`
+command (ID + name). The terminal picks it up on its next poll, within a few
+seconds, and the student becomes `on_device`.
 
-## 3. Enrol faces on the device
+## 3. Capture faces, palms and fingers on the device
 
-On the terminal, add a user whose user ID is the student's device number from
-`facegate list`, and capture the face. The device then uploads
-`realtime_enroll_data`, and the student's status in `facegate list` changes
-from `pending_add` to `synced`.
+On the terminal open User Management. Each pushed student is already in the
+list under their device number, so pick them and capture a face, palm vein or
+fingerprint - nothing to type. The terminal uploads `realtime_enroll_data`,
+the student turns `synced`, and the panel shows what was captured.
+
+Students already captured are never pushed again: a second `SET_USER_INFO` on
+an existing user makes the firmware rebuild its user table. Names longer than
+the terminal can show may be cut short on its screen.
 
 ## 4. Set the device clock
 
@@ -96,6 +114,12 @@ the server logs a warning on every poll. To check for it:
 - **Resent check-ins:** the same time for the same person is recorded once.
 - **Staff check-ins:** not counted yet. Students only, the same as the AT3003F
   path.
-- **Not built yet:** server-to-device commands (set time, push users, open
-  door). Polls are answered `ERROR_NO_CMD` until the command format has been
-  captured from the hardware.
+- **Commands:** `SET_USER_INFO`, `DELETE_USER` and `SET_TIME` are queued in
+  `FaceGateCommand` (Django admin shows them) and handed over in reply to the
+  terminal's poll. A drifting clock is corrected automatically (at most once an
+  hour). A push the terminal never confirms within 2 minutes is marked failed;
+  press **Resend names** (or `facegate push`) to retry. Command formats follow
+  community notes for FK firmware and have not all been run on this unit yet -
+  check the first push in the panel's roster.
+- **Not built yet:** door open, pushing photos so faces enrol without the
+  student present.

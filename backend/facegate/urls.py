@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import fk_protocol, views
+from . import fk_protocol, fleet_views, views
 
 urlpatterns = [
     # Device-facing - one URL, commands multiplexed by the JSON body's
@@ -19,4 +19,16 @@ urlpatterns = [
     path('admin/devices/<uuid:device_pk>/unenroll', views.admin_bulk_unenroll, name='facegate-admin-bulk-unenroll'),
     path('admin/devices/<uuid:device_pk>/opendoor', views.admin_queue_opendoor, name='facegate-admin-opendoor'),
     path('admin/devices/<uuid:device_pk>/restart', views.admin_queue_restart, name='facegate-admin-restart'),
+
+    # Superadmin fleet (SchoolDom Superadmin Panel -> Face Gates).
+    path('fleet/devices/', fleet_views.fleet_devices, name='facegate-fleet-devices'),
+    path('fleet/devices/register/', fleet_views.fleet_register, name='facegate-fleet-register'),
+    path('fleet/devices/<uuid:device_pk>/', fleet_views.fleet_device_detail, name='facegate-fleet-detail'),
+    path('fleet/devices/<uuid:device_pk>/update/', fleet_views.fleet_update, name='facegate-fleet-update'),
+    path('fleet/devices/<uuid:device_pk>/sync-time/', fleet_views.fleet_sync_time, name='facegate-fleet-sync-time'),
+    path('fleet/devices/<uuid:device_pk>/delete/', fleet_views.fleet_delete, name='facegate-fleet-delete'),
+    path('fleet/devices/<uuid:device_pk>/roster/', fleet_views.fleet_roster, name='facegate-fleet-roster'),
+    path('fleet/devices/<uuid:device_pk>/enroll/', fleet_views.fleet_enroll, name='facegate-fleet-enroll'),
+    path('fleet/devices/<uuid:device_pk>/unenroll/', fleet_views.fleet_unenroll, name='facegate-fleet-unenroll'),
+    path('fleet/devices/<uuid:device_pk>/push-pending/', fleet_views.fleet_push_pending, name='facegate-fleet-push-pending'),
 ]

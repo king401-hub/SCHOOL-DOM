@@ -108,6 +108,7 @@ def _handle_reg(request):
     devinfo = request.data.get('devinfo') or {}
     FaceGateDevice.objects.filter(pk=device.pk).update(
         last_seen_at=timezone.now(),
+        protocol=FaceGateDevice.PROTOCOL_CLOUD,
         device_type=str(devinfo.get('modelname') or device.device_type)[:31],
         firmware_version=str(devinfo.get('firmware') or device.firmware_version)[:63],
         mac_address=str(devinfo.get('mac') or device.mac_address)[:31],

@@ -91,9 +91,14 @@ def enroll_user_on_device(device, user):
         from .models import FaceGateDevice
         device_locked = FaceGateDevice.objects.select_for_update().get(pk=device.pk)
         number = device_locked.allocate_employee_number()
-        return FaceGateEnrollment.objects.create(
+        enrollment = FaceGateEnrollment.objects.create(
             device=device_locked, user=user, device_employee_number=number,
         )
+        # FK terminals: send the name + number down so the operator can pick
+        # the person on the device instead of typing them in.
+        from .fk_commands import queue_user_push
+        queue_user_push(enrollment)
+        return enrollment
 
 
 def unenroll_user_from_device(device, user):
@@ -102,7 +107,13 @@ def unenroll_user_from_device(device, user):
     so there is nothing to wait for - the row is deleted the moment it is
     handed back by selectDeleteInfo (see views.device_select_delete_info),
     matching the lack of an ack step in the spec."""
-    FaceGateEnrollment.objects.filter(device=device, user=user).delete()
+    from .fk_commands import queue_user_delete
+    for enrollment in FaceGateEnrollment.objects.filter(device=device, user=user):
+        # A push still waiting in the queue would re-create the person
+        # right after the delete - cancel it first.
+        enrollment.commands.filter(status='queued').update(status='error', return_code='CANCELLED')
+        queue_user_delete(device, enrollment.device_employee_number)
+        enrollment.delete()
 
 
 def _school_tzinfo(school):

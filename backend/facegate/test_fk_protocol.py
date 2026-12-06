@@ -13,7 +13,7 @@ from academic.models import AttendanceRecord
 from core.models import SchoolTenant
 
 from .fk_protocol import build_reply, parse_body
-from .models import FaceGateDevice, FaceGateEnrollment
+from .models import FaceGateCommand, FaceGateDevice, FaceGateEnrollment
 from .services import enroll_user_on_device
 from .tests import _ImmediateThread, _make_student
 
@@ -152,14 +152,21 @@ class FkDeviceTests(TestCase):
         self.assertEqual(_decode(response), {"response_code": "OK"})
         self.enrollment.refresh_from_db()
         self.assertEqual(self.enrollment.status, FaceGateEnrollment.STATUS_SYNCED)
+        self.assertEqual(self.enrollment.biometrics, "face")
 
     def test_receive_cmd_says_no_command_and_records_firmware(self):
+        from django.utils import timezone
+
+        from .services import _school_tzinfo
+
+        FaceGateCommand.objects.all().delete()
+        device_now = timezone.now().astimezone(_school_tzinfo(self.school)).strftime("%Y%m%d%H%M%S")
         response = self._post("receive_cmd", {
             "fk_info": {
                 "face_data_ver": 1024, "firmware": "ALDS37_NHSTM1W16ENR v102",
                 "fk_bin_data_lib": "FKDataHS105", "supported_enroll_data": ["FACE", "FP"],
             },
-            "fk_name": "Device", "fk_time": "20261205023034",
+            "fk_name": "Device", "fk_time": device_now,
         })
         self.assertEqual(_decode(response), {"response_code": "ERROR_NO_CMD"})
         self.assertEqual(response["response_code"], "ERROR_NO_CMD")

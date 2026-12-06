@@ -42,7 +42,7 @@ function escapeHtml(s) {
 // consistent instead of mixing in emoji glyphs.
 
 const NAV_ICON_MAP = {
-  dashboard: 'dashboard', devices: 'devices', schools: 'school', students: 'students',
+  dashboard: 'dashboard', devices: 'devices', facegates: 'face', schools: 'school', students: 'students',
   cards: 'card', attendance: 'attendance', alerts: 'bell', reports: 'reports',
   settings: 'settings', users: 'user', audit: 'audit',
 };
@@ -61,7 +61,7 @@ function injectStaticIcons() {
   $('#signout-modal-close').innerHTML = ICONS.x;
   $('#reassign-modal-close').innerHTML = ICONS.x;
   $('#signout-modal-icon').innerHTML = ICONS.logout;
-  const searchIcons = ['device-search-icon', 'audit-search-icon', 'cards-search-icon', 'schools-search-icon'];
+  const searchIcons = ['device-search-icon', 'audit-search-icon', 'cards-search-icon', 'schools-search-icon', 'fg-search-icon'];
   searchIcons.forEach(id => { const el = $('#' + id); if (el) el.outerHTML = ICONS.search; });
 }
 
@@ -312,6 +312,8 @@ function switchView(name) {
   if (name === 'audit') loadAuditView();
   if (name === 'cards') loadCardsView();
   if (name === 'schools') loadSchoolsView();
+  if (name === 'facegates') loadFaceGatesView();
+  else stopFaceGatePolling();
 }
 
 // ---------------------------------------------------------------- Dashboard

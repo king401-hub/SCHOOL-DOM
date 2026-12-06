@@ -26,11 +26,21 @@ class FaceGateDevice(models.Model):
     facegate/views.py's module docstring for why that's weak, and the
     IP-allowlist recommendation that goes with it)."""
 
+    PROTOCOL_FK = 'fk'
+    PROTOCOL_CLOUD = 'cloud'
+    PROTOCOL_CHOICES = [
+        (PROTOCOL_FK, 'FK (realtime_glog / receive_cmd)'),
+        (PROTOCOL_CLOUD, 'Cloud solution (cmd / sn JSON)'),
+    ]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
         'core.SchoolTenant', on_delete=models.CASCADE, related_name='facegate_devices',
     )
     device_id = models.CharField(max_length=63, unique=True)
+    # Which wire protocol this unit speaks. Every unit in the field is FK;
+    # the cloud handler flips it on the device's first `reg`.
+    protocol = models.CharField(max_length=10, choices=PROTOCOL_CHOICES, default=PROTOCOL_FK)
     label = models.CharField(max_length=100, blank=True, default='')
     device_type = models.CharField(max_length=31, blank=True, default='')
     firmware_version = models.CharField(max_length=63, blank=True, default='')
@@ -85,10 +95,15 @@ class FaceGateEnrollment(models.Model):
     gates with different rosters (e.g. a staff-only side door)."""
 
     STATUS_PENDING_ADD = 'pending_add'
+    # FK terminals: the name/ID reached the device (SET_USER_INFO came back
+    # OK) and it now waits for someone to capture a face, palm or finger on
+    # the terminal itself.
+    STATUS_ON_DEVICE = 'on_device'
     STATUS_SYNCED = 'synced'
     STATUS_FAILED = 'failed'
     STATUS_CHOICES = [
         (STATUS_PENDING_ADD, 'Pending add'),
+        (STATUS_ON_DEVICE, 'On device, awaiting capture'),
         (STATUS_SYNCED, 'Synced'),
         (STATUS_FAILED, 'Failed'),
     ]
@@ -109,6 +124,11 @@ class FaceGateEnrollment(models.Model):
     # specific device, which is also the right call for a sensitive
     # biometric - less of it at rest, not more.
     fingerprint_enrolled_at = models.DateTimeField(null=True, blank=True)
+
+    # Which biometrics the FK terminal reported capturing for this person
+    # (comma-separated: face, palm, finger, card, password) - bookkeeping
+    # only, same as above: the templates themselves are never stored.
+    biometrics = models.CharField(max_length=64, blank=True, default='')
 
     # De-dupes a repeated check-in upload for the exact same event - the
     # vendor protocol retries a `sendlog` batch until it gets back success,
@@ -135,3 +155,49 @@ class FaceGateEnrollment(models.Model):
 
     def __str__(self):
         return f'{self.user.get_full_name()} on {self.device.label or self.device.device_id} ({self.status})'
+
+
+class FaceGateCommand(models.Model):
+    """One server-to-device command for an FK-protocol terminal. The device
+    polls with `receive_cmd`; the oldest QUEUED row is handed over in that
+    reply (cmd_code + framed JSON body, trans_id = this row's pk) and the
+    device answers later with `send_cmd_result` carrying the same trans_id
+    and a cmd_return_code. See fk_protocol.py."""
+
+    SET_USER_INFO = 'SET_USER_INFO'
+    DELETE_USER = 'DELETE_USER'
+    SET_TIME = 'SET_TIME'
+
+    STATUS_QUEUED = 'queued'
+    STATUS_SENT = 'sent'
+    STATUS_OK = 'ok'
+    STATUS_ERROR = 'error'
+    STATUS_CHOICES = [
+        (STATUS_QUEUED, 'Queued'),
+        (STATUS_SENT, 'Sent, awaiting result'),
+        (STATUS_OK, 'OK'),
+        (STATUS_ERROR, 'Error'),
+    ]
+
+    id = models.BigAutoField(primary_key=True)
+    device = models.ForeignKey(FaceGateDevice, on_delete=models.CASCADE, related_name='commands')
+    enrollment = models.ForeignKey(
+        FaceGateEnrollment, null=True, blank=True, on_delete=models.SET_NULL, related_name='commands',
+    )
+    cmd_code = models.CharField(max_length=31)
+    params = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_QUEUED)
+    return_code = models.CharField(max_length=63, blank=True, default='')
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = 'Face Gate Command'
+        verbose_name_plural = 'Face Gate Commands'
+        ordering = ['id']
+        indexes = [models.Index(fields=['device', 'status'], name='facegate_cmd_dev_stat_idx')]
+
+    def __str__(self):
+        return f'{self.cmd_code} #{self.pk} -> {self.device.device_id} ({self.status})'

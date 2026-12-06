@@ -132,6 +132,7 @@
     <ul class="nav-list">
       <li class="nav-item active" data-view="dashboard"><span class="nav-icon"></span> Dashboard</li>
       <li class="nav-item" data-view="devices"><span class="nav-icon"></span> Devices</li>
+      <li class="nav-item" data-view="facegates"><span class="nav-icon"></span> Face Gates</li>
       <li class="nav-item" data-view="schools"><span class="nav-icon"></span> Schools</li>
       <li class="nav-item" data-view="students"><span class="nav-icon"></span> Students</li>
       <li class="nav-item" data-view="cards"><span class="nav-icon"></span> Card Management</li>
@@ -355,6 +356,82 @@
       </div>
     </div>
 
+    <!-- ---------- Face Gates view ---------- -->
+    <div id="view-facegates" class="view" style="display:none;">
+      <div class="topbar">
+        <div class="page-header">
+          <h1 class="page-title">Face Gates</h1>
+          <p class="page-subtitle">Face / palm-vein / fingerprint terminals. Register them, then push a class's names to the terminal and capture each person on it.</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="search-bar"><span id="fg-search-icon"></span><input class="text-input" id="fg-search" placeholder="Search terminals..." /></div>
+          <button class="btn-gradient" id="fg-register-btn" style="width:auto;padding:10px 16px;font-size:12.5px;">Register Face Gate</button>
+        </div>
+      </div>
+      <div class="stat-grid" style="grid-template-columns:repeat(4,1fr);">
+        <div class="stat-card">
+          <div class="stat-icon" style="background:var(--light-button);color:var(--blue);" id="fg-icon-total"></div>
+          <div><div class="stat-label">Terminals</div><div class="stat-value" id="fg-stat-total">0</div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon" style="background:var(--green-soft);color:var(--green);" id="fg-icon-online"></div>
+          <div><div class="stat-label">Online</div><div class="stat-value" id="fg-stat-online">0</div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon" style="background:var(--gold-soft);color:var(--gold);" id="fg-icon-awaiting"></div>
+          <div><div class="stat-label">Awaiting capture</div><div class="stat-value" id="fg-stat-awaiting">0</div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon" style="background:var(--coral-soft);color:var(--coral);" id="fg-icon-failed"></div>
+          <div><div class="stat-label">Failed pushes</div><div class="stat-value" id="fg-stat-failed">0</div></div>
+        </div>
+      </div>
+      <div class="toolbar" id="fg-filter-bar"></div>
+      <div class="card">
+        <div class="card-body" style="padding:0;">
+          <table>
+            <thead>
+              <tr><th>Terminal</th><th>School</th><th>Status</th><th>Enrolled</th><th>Awaiting capture</th><th>Last seen</th><th></th></tr>
+            </thead>
+            <tbody id="fg-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="fg-detail" style="display:none;margin-top:16px;">
+        <div style="display:grid;grid-template-columns:minmax(280px,1fr) 2.4fr;gap:16px;align-items:start;">
+          <div class="card">
+            <div class="card-header"><span class="card-title" id="fg-detail-title">Terminal</span><span class="modal-close" id="fg-detail-close"></span></div>
+            <div class="card-body" id="fg-detail-body"></div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <span class="card-title">Enrol students</span>
+                <div class="card-subtitle">Push names to the terminal, then capture each face / palm / finger on it.</div>
+              </div>
+            </div>
+            <div class="card-body">
+              <div id="fg-next-banner"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+                <select id="fg-class-select" class="text-input" style="width:auto;min-width:170px;"></select>
+                <button class="btn btn-primary" id="fg-enrol-class-btn" style="padding:9px 14px;font-size:12.5px;">Push this class</button>
+                <button class="btn btn-secondary" id="fg-enrol-selected-btn" style="padding:9px 14px;font-size:12.5px;">Push selected</button>
+                <button class="btn btn-secondary" id="fg-remove-selected-btn" style="padding:9px 14px;font-size:12.5px;">Remove selected</button>
+                <label style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;margin-left:auto;"><input type="checkbox" id="fg-only-enrolled" /> Only on this terminal</label>
+              </div>
+              <div style="max-height:460px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-sm);">
+                <table>
+                  <thead><tr><th style="width:34px;"><input type="checkbox" id="fg-select-all" /></th><th>No.</th><th>Student</th><th>Class</th><th>Status</th><th>Captured</th></tr></thead>
+                  <tbody id="fg-roster-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ---------- Schools view ---------- -->
     <div id="view-schools" class="view" style="display:none;">
       <div class="topbar">
@@ -425,6 +502,28 @@
   </div>
 </div>
 
+<div class="modal-backdrop" id="fg-modal">
+  <div class="modal-card">
+    <div class="modal-header"><span id="fg-modal-title">Register Face Gate</span> <span class="modal-close" id="fg-modal-close"></span></div>
+    <div class="modal-body">
+      <div id="fg-modal-serial-wrap">
+        <div class="field-label" style="margin-top:0;">Terminal serial number</div>
+        <input class="text-input" id="fg-modal-serial" placeholder="e.g. 02016C4DBD292FCC" autocomplete="off" />
+        <p style="font-size:11.5px;color:var(--muted);margin:6px 0 0;">Shown on the terminal under System Info as Device ID.</p>
+      </div>
+      <div class="field-label">School</div>
+      <select id="fg-modal-school" class="text-input"></select>
+      <div class="field-label">Label</div>
+      <input class="text-input" id="fg-modal-label" placeholder="e.g. Main gate" autocomplete="off" />
+      <div id="fg-modal-error" class="login-error"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" id="fg-modal-cancel">Cancel</button>
+      <button class="btn btn-primary" id="fg-modal-confirm">Save</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="signout-modal">
   <div class="modal-card">
     <div class="modal-header">Sign Out <span class="modal-close" id="signout-modal-close"></span></div>
@@ -442,5 +541,6 @@
 <script src="icons.js"></script>
 <script src="api.js"></script>
 <script src="app.js"></script>
+<script src="facegates.js"></script>
 </body>
 </html>
