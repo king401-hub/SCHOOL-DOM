@@ -1,11 +1,8 @@
 """FK command queue (SET_USER_INFO / DELETE_USER / SET_TIME over
 receive_cmd + send_cmd_result) and the superadmin Face Gates fleet API."""
-import io
-import struct
 from datetime import timedelta
 
 from django.core.cache import cache
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -231,24 +228,6 @@ class FkCommandQueueTests(TestCase):
         self.assertEqual(_decode(response), {"response_code": "OK"})
 
 
-def _jpeg(size=(900, 1200)):
-    from PIL import Image
-
-    buffer = io.BytesIO()
-    Image.new("RGB", size, (120, 80, 200)).save(buffer, "JPEG")
-    return buffer.getvalue()
-
-
-def _blocks(content):
-    """Split a framed reply body into its length-prefixed blocks."""
-    out, offset = [], 0
-    while offset + 4 <= len(content):
-        (length,) = struct.unpack_from("<I", content, offset)
-        out.append(content[offset + 4:offset + 4 + length])
-        offset += 4 + length
-    return out
-
-
 class FkSourceAddressTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -284,79 +263,6 @@ class FkSourceAddressTests(TestCase):
     def test_one_unregistered_terminal_retrying_is_never_throttled(self):
         statuses = {self._poll("203.0.113.10", dev_id="NEWUNIT").status_code for _ in range(30)}
         self.assertEqual(statuses, {403})
-
-
-class FkPhotoPushTests(TestCase):
-    def setUp(self):
-        cache.clear()
-        self.school = SchoolTenant.objects.create(name="Photo School", schema_name="facegate_photo_school")
-        self.device = FaceGateDevice.objects.create(tenant=self.school, device_id=DEV_ID)
-        self.with_pic = _make_student(self.school, "Pic", "Student", "PH001")
-        self.with_pic.profile_picture = SimpleUploadedFile("p.jpg", _jpeg(), content_type="image/jpeg")
-        self.with_pic.save(update_fields=["profile_picture"])
-        self.without = _make_student(self.school, "Nopic", "Student", "PH002")
-        self.client = APIClient()
-
-    def _poll(self):
-        return _post(self.client, "receive_cmd", {"fk_info": {}})
-
-    def test_photo_is_delivered_as_a_second_block_and_resized(self):
-        enrollment = enroll_user_on_device(self.device, self.with_pic)
-        FaceGateCommand.objects.all().delete()
-        command = fk_commands.queue_photo_push(enrollment)
-        response = self._poll()
-        blocks = _blocks(response.content)
-        self.assertEqual(len(blocks), 2)
-        self.assertEqual(json_load(blocks[0])["user_photo"], "BIN_1")
-        self.assertNotIn("with_photo", json_load(blocks[0]))
-        self.assertTrue(blocks[1].startswith(b"\xff\xd8"))  # JPEG
-        self.assertLessEqual(len(blocks[1]), fk_commands.PHOTO_MAX_BYTES)
-        from PIL import Image
-
-        self.assertLessEqual(max(Image.open(io.BytesIO(blocks[1])).size), fk_commands.PHOTO_MAX_SIDE)
-        self.assertEqual(int(response["blk_len"]), len(response.content))
-        self.assertEqual(response["trans_id"], str(command.pk))
-
-    def test_a_name_only_push_has_a_single_block(self):
-        enroll_user_on_device(self.device, self.with_pic)
-        self.assertEqual(len(_blocks(self._poll().content)), 1)
-
-    def test_students_without_a_picture_or_already_captured_are_skipped(self):
-        e_no = enroll_user_on_device(self.device, self.without)
-        self.assertEqual(fk_commands.queue_photo_push(e_no), "no_photo")
-
-        e_pic = enroll_user_on_device(self.device, self.with_pic)
-        FaceGateEnrollment.objects.filter(pk=e_pic.pk).update(status=FaceGateEnrollment.STATUS_SYNCED)
-        e_pic.refresh_from_db()
-        self.assertEqual(fk_commands.queue_photo_push(e_pic), "synced")
-
-    def test_an_unreadable_picture_is_treated_as_no_photo(self):
-        self.with_pic.profile_picture = SimpleUploadedFile("bad.jpg", b"not an image", content_type="image/jpeg")
-        self.with_pic.save(update_fields=["profile_picture"])
-        self.assertIsNone(fk_commands.photo_bytes(self.with_pic))
-
-    def test_fleet_endpoint_reports_what_it_did(self):
-        superadmin = User.objects.create_user(email="sa2@facegate.test", password="x", role="super_admin")
-        client = APIClient()
-        client.force_authenticate(superadmin)
-        e1 = enroll_user_on_device(self.device, self.with_pic)
-        enroll_user_on_device(self.device, self.without)
-        from users.models import StudentProfile
-
-        ids = [str(p.id) for p in StudentProfile.objects.filter(user__tenant=self.school)]
-        response = client.post(f"/api/facegate/fleet/devices/{self.device.id}/push-photos/", {"student_ids": ids}, format="json")
-        body = response.json()
-        self.assertEqual((body["queued"], body["no_photo"], body["waiting"]), (0, 1, 1))  # push already waiting
-        FaceGateCommand.objects.filter(enrollment=e1).update(status="ok")
-        cache.clear()
-        body = client.post(f"/api/facegate/fleet/devices/{self.device.id}/push-photos/", {"student_ids": ids}, format="json").json()
-        self.assertEqual(body["queued"], 1)
-
-
-def json_load(raw):
-    import json
-
-    return json.loads(raw.rstrip(b"\x00"))
 
 
 class FaceGateFleetApiTests(TestCase):

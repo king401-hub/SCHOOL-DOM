@@ -119,15 +119,13 @@ Students already captured are never pushed again: a second `SET_USER_INFO` on
 an existing user makes the firmware rebuild its user table. Names longer than
 the terminal can show may be cut short on its screen.
 
-## 3b. Photos (experimental)
+## 3b. Photos
 
-**Push photos (test)** in the panel, or `facegate push --device <serial> --photos`,
-sends each not-yet-captured student's SchoolDom profile picture along with their
-name, so the terminal may build the face without the student present. Whether
-the firmware does that is unverified: try one student, then look for a face
-under *Captured* (or on the terminal). Pictures are sent as JPEG, at most 480
-pixels on the long side and 100 KB. Students with no picture are skipped, and
-anyone already captured is never re-sent.
+Profile pictures cannot be pushed to this firmware: it answers a
+`SET_USER_INFO` that carries a photo with `ERROR_INVALID_PARAMTER`
+(confirmed on the live unit, 2026-12-06). Faces, palms and fingers are
+captured on the terminal. Copying a captured face from one terminal to another
+would need `GET_ENROLL_DATA` / `SET_ENROLL_DATA`, which is not built.
 
 ## 3c. How check-in time and attendance work
 

@@ -89,15 +89,12 @@ def parse_body(raw):
     return data if isinstance(data, dict) else None
 
 
-def build_reply(trans_id, response_code="OK", status=200, cmd_code="", body_json=None, binary=None):
+def build_reply(trans_id, response_code="OK", status=200, cmd_code="", body_json=None):
     """Framed reply. With cmd_code, body_json is the command's parameters
-    (the firmware reads them from block 0, so the framing matters); binary,
-    if given, follows as block 1 (the BIN_1 the JSON refers to)."""
+    (the firmware reads them from block 0, so the framing matters)."""
     content = body_json if cmd_code else {"response_code": response_code}
     payload = json.dumps(content, ensure_ascii=False).encode("utf-8") + b"\x00"
     body = struct.pack("<I", len(payload)) + payload
-    if binary:
-        body += struct.pack("<I", len(binary)) + binary
     response = HttpResponse(body, content_type="application/octet-stream", status=status)
     response["response_code"] = response_code
     response["trans_id"] = str(trans_id)
@@ -302,8 +299,10 @@ def fk_device_api(request):
         command = fk_commands.next_command(device)
         if command is None:
             return build_reply(trans_id, "ERROR_NO_CMD")
-        params, binary = fk_commands.command_payload(device, command)
-        return build_reply(command.pk, "OK", cmd_code=command.cmd_code, body_json=params, binary=binary)
+        return build_reply(
+            command.pk, "OK", cmd_code=command.cmd_code,
+            body_json=fk_commands.command_body(device, command),
+        )
     elif request_code == "send_cmd_result":
         _handle_cmd_result(device, request, trans_id)
     else:

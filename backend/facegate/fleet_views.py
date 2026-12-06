@@ -361,7 +361,6 @@ def fleet_enroll(request, device_pk):
     if students is None:
         return _bad('Pick a class or at least one student.')
 
-    with_photo = bool(request.data.get('with_photo'))
     already = set(device.enrollments.values_list('user_id', flat=True))
     added = skipped = 0
     with transaction.atomic():
@@ -369,14 +368,7 @@ def fleet_enroll(request, device_pk):
             if student.user_id in already:
                 skipped += 1
                 continue
-            enrollment = enroll_user_on_device(device, student.user)
-            if with_photo:
-                # enroll_user_on_device already queued a name-only push; swap
-                # it for one that carries the picture.
-                enrollment.commands.filter(status=FaceGateCommand.STATUS_QUEUED).update(
-                    status=FaceGateCommand.STATUS_ERROR, return_code='SUPERSEDED',
-                )
-                fk_commands.queue_photo_push(enrollment)
+            enroll_user_on_device(device, student.user)
             added += 1
     if not added and not skipped:
         return _bad('No matching students found.')
@@ -436,58 +428,3 @@ def fleet_push_pending(request, device_pk):
         if command:
             queued += 1
     return Response({'success': True, 'queued': queued, 'message': f'{queued} name(s) queued for the terminal.'})
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def fleet_push_photos(request, device_pk):
-    """Send name + SchoolDom profile picture for students on this terminal who
-    have not been captured yet, so the terminal can build their face from the
-    photo without the student standing in front of it. EXPERIMENTAL: whether
-    the firmware turns a pushed photo into a face template is unverified, so
-    try it on one student first. Anyone already captured is left alone."""
-    forbidden = _require_superadmin(request.user)
-    if forbidden:
-        return forbidden
-    device = _get_device(device_pk)
-    if device is None:
-        return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
-    if device.protocol != FaceGateDevice.PROTOCOL_FK:
-        return _bad('Photo push is only available on FK terminals.')
-    students = _selected_students(device, request.data)
-    if students is None:
-        return _bad('Pick a class or at least one student.')
-
-    user_ids = list(students.values_list('user_id', flat=True)[:MAX_BATCH])
-    queued = no_photo = already_captured = waiting = not_enrolled = 0
-    enrollments = {
-        e.user_id: e
-        for e in device.enrollments.filter(user_id__in=user_ids).select_related('user', 'device')
-    }
-    for user_id in user_ids:
-        enrollment = enrollments.get(user_id)
-        if enrollment is None:
-            not_enrolled += 1
-            continue
-        result = fk_commands.queue_photo_push(enrollment)
-        if result == 'synced':
-            already_captured += 1
-        elif result == 'no_photo':
-            no_photo += 1
-        elif result == 'waiting':
-            waiting += 1
-        else:
-            queued += 1
-    parts = [f'{queued} photo(s) queued']
-    if no_photo:
-        parts.append(f'{no_photo} have no profile picture')
-    if already_captured:
-        parts.append(f'{already_captured} already captured')
-    if not_enrolled:
-        parts.append(f'{not_enrolled} not on this terminal yet')
-    if waiting:
-        parts.append(f'{waiting} already waiting')
-    return Response({
-        'success': True, 'queued': queued, 'no_photo': no_photo, 'already_captured': already_captured,
-        'not_enrolled': not_enrolled, 'waiting': waiting, 'message': ', '.join(parts) + '.',
-    })

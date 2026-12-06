@@ -255,18 +255,6 @@ $('#fg-enrol-selected-btn').addEventListener('click', () => {
   if (!ids.length) return showToast('Tick at least one student.', true);
   fgEnrol({ student_ids: ids });
 });
-$('#fg-photos-btn').addEventListener('click', async () => {
-  const ids = fgPicked();
-  const klass = $('#fg-class-select').value;
-  const payload = ids.length ? { student_ids: ids } : (klass ? { class_name: klass } : null);
-  if (!payload) return showToast('Tick students (try one first) or pick a class.', true);
-  if (!confirm('Send profile pictures to the terminal for students not yet captured? Experimental: the terminal may or may not build a face from the photo. Try one student first and check the terminal.')) return;
-  try {
-    showToast((await API.post(`${FG_API}${fgSelectedId}/push-photos/`, payload)).message);
-    loadFgRoster();
-  } catch (err) { handleApiError(err); }
-});
-
 $('#fg-remove-selected-btn').addEventListener('click', async () => {
   const ids = fgPicked();
   if (!ids.length) return showToast('Tick at least one student.', true);
