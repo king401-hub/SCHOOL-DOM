@@ -60,6 +60,53 @@ class FkCommandQueueTests(TestCase):
         enroll_user_on_device(self.device, self.student)
         self.assertEqual(self._poll()["cmd_code"], "SET_USER_INFO")
 
+    def test_removing_students_frees_their_numbers_for_the_next_push(self):
+        b = _make_student(self.school, "Bola", "Bello", "Q002")
+        c = _make_student(self.school, "Chidi", "Cole", "Q003")
+        numbers = [enroll_user_on_device(self.device, u).device_employee_number for u in (self.student, b, c)]
+        self.assertEqual(numbers, [1, 2, 3])
+
+        unenroll_user_from_device(self.device, self.student)
+        unenroll_user_from_device(self.device, b)
+        again = enroll_user_on_device(self.device, b).device_employee_number
+        also = enroll_user_on_device(self.device, self.student).device_employee_number
+        self.assertEqual((again, also), (1, 2))
+        # A brand-new student never takes a number somebody still holds.
+        d = _make_student(self.school, "Dayo", "Dada", "Q004")
+        self.assertEqual(enroll_user_on_device(self.device, d).device_employee_number, 4)
+
+    def test_a_reused_number_is_wiped_on_the_terminal_before_the_new_person_is_sent(self):
+        first = enroll_user_on_device(self.device, self.student)
+        unenroll_user_from_device(self.device, self.student)
+        FaceGateCommand.objects.all().delete()
+        b = _make_student(self.school, "Bola", "Bello", "Q002")
+        reused = enroll_user_on_device(self.device, b)
+        self.assertEqual(reused.device_employee_number, first.device_employee_number)
+        codes = list(FaceGateCommand.objects.order_by("id").values_list("cmd_code", flat=True))
+        self.assertEqual(codes, ["DELETE_USER", "SET_USER_INFO"])
+        self.assertEqual(self._poll()["cmd_code"], "DELETE_USER")
+        self.assertEqual(self._poll()["cmd_code"], "SET_USER_INFO")
+
+    def test_a_fresh_number_gets_no_delete(self):
+        enroll_user_on_device(self.device, self.student)
+        self.assertEqual(list(FaceGateCommand.objects.values_list("cmd_code", flat=True)), ["SET_USER_INFO"])
+
+    def test_an_old_delete_is_not_resent_over_the_new_owner_of_the_number(self):
+        first = enroll_user_on_device(self.device, self.student)
+        unenroll_user_from_device(self.device, self.student)
+        FaceGateCommand.objects.filter(cmd_code="SET_USER_INFO").delete()
+        old_delete = FaceGateCommand.objects.get(cmd_code="DELETE_USER")
+        self._poll()  # old delete handed over, no reply yet
+        b = _make_student(self.school, "Bola", "Bello", "Q002")
+        enroll_user_on_device(self.device, b)
+        self.assertEqual(
+            FaceGateCommand.objects.get(pk=old_delete.pk).return_code, "SUPERSEDED",
+        )  # superseded by the fresh delete for the same number
+        FaceGateCommand.objects.update(sent_at=timezone.now() - timedelta(minutes=5))
+        self._poll()
+        self.assertEqual(FaceGateCommand.objects.get(pk=old_delete.pk).status, FaceGateCommand.STATUS_ERROR)
+        self.assertEqual(first.device_employee_number, 1)
+
     def test_a_cloud_protocol_device_gets_no_fk_commands(self):
         self.device.protocol = FaceGateDevice.PROTOCOL_CLOUD
         self.device.save()

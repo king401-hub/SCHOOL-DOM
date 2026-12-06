@@ -90,6 +90,23 @@ class FaceGateDevice(models.Model):
         self.save(update_fields=['next_employee_number', 'updated_at'])
         return number
 
+    def allocate_lowest_free_number(self):
+        """FK terminals: hand out the lowest number nobody on this device holds
+        - so removing students and pushing them again gives them 1, 2, 3...
+        again instead of ever-higher numbers. Returns (number, reused);
+        `reused` means the number was used before, so the terminal may still
+        hold someone's data under it (see fk_commands.queue_clean_slate).
+        Same locking rule as allocate_employee_number."""
+        taken = set(self.enrollments.values_list('device_employee_number', flat=True))
+        number = 1
+        while number in taken:
+            number += 1
+        reused = number < self.next_employee_number
+        if number >= self.next_employee_number:
+            self.next_employee_number = number + 1
+            self.save(update_fields=['next_employee_number', 'updated_at'])
+        return number, reused
+
 
 class FaceGateEnrollment(models.Model):
     """One row per (device, person) that should exist on that specific

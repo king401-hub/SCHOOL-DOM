@@ -157,6 +157,21 @@ def queue_user_delete(device, device_number):
     )
 
 
+def queue_clean_slate(device, device_number):
+    """Before a reused number gets a new person: drop any delete still
+    waiting for that number (so a late retry can't remove the NEW person),
+    then queue a fresh DELETE_USER so the terminal holds nothing under it."""
+    if not _is_fk(device):
+        return None
+    uid = str(device_number)
+    for old in device.commands.filter(cmd_code=FaceGateCommand.DELETE_USER, status__in=OPEN_STATUSES):
+        if (old.params or {}).get('user_id') == uid:
+            FaceGateCommand.objects.filter(pk=old.pk).update(
+                status=FaceGateCommand.STATUS_ERROR, return_code='SUPERSEDED', completed_at=timezone.now(),
+            )
+    return queue_user_delete(device, device_number)
+
+
 def queue_set_time(device, force=False):
     """Queue a clock sync. Without `force`, at most one per
     CLOCK_SYNC_MIN_INTERVAL (the automatic skew fix calls this every poll)."""
@@ -173,6 +188,12 @@ def queue_set_time(device, force=False):
 def _expire_stale(device, now):
     stale = device.commands.filter(status=FaceGateCommand.STATUS_SENT, sent_at__lt=now - SENT_TIMEOUT)
     for command in stale.select_related('enrollment'):
+        if command.cmd_code == FaceGateCommand.DELETE_USER and _number_reassigned_since(device, command):
+            # The number has a new owner now; resending the delete would remove them.
+            FaceGateCommand.objects.filter(pk=command.pk).update(
+                status=FaceGateCommand.STATUS_ERROR, return_code='SUPERSEDED', completed_at=now,
+            )
+            continue
         if command.cmd_code in RETRYABLE and command.attempts < MAX_ATTEMPTS:
             FaceGateCommand.objects.filter(pk=command.pk).update(status=FaceGateCommand.STATUS_QUEUED)
             continue
@@ -181,6 +202,12 @@ def _expire_stale(device, now):
         )
         if command.cmd_code == FaceGateCommand.SET_USER_INFO and command.enrollment_id:
             _mark_push_failed(command.enrollment_id, 'The terminal never confirmed the push. Retry it.')
+
+
+def _number_reassigned_since(device, delete_command):
+    uid = (delete_command.params or {}).get('user_id')
+    later = device.commands.filter(cmd_code=FaceGateCommand.SET_USER_INFO, id__gt=delete_command.pk)
+    return any((c.params or {}).get('user_id') == uid for c in later)
 
 
 def next_command(device):

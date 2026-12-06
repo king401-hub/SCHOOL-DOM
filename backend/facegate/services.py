@@ -30,7 +30,7 @@ from finance.services import sms_wallet_is_dry
 from rfid_attendance.services import _legacy_tenant_for_attendance
 from users.app_views import AttendanceClockError, _record_attendance_clock
 
-from .models import FaceGateEnrollment
+from .models import FaceGateDevice, FaceGateEnrollment
 
 
 def _photo_base64(user_obj):
@@ -88,15 +88,23 @@ def enroll_user_on_device(device, user):
     if existing:
         return existing
     with transaction.atomic():
-        from .models import FaceGateDevice
         device_locked = FaceGateDevice.objects.select_for_update().get(pk=device.pk)
-        number = device_locked.allocate_employee_number()
+        from .fk_commands import queue_clean_slate, queue_user_push
+
+        reused = False
+        if device_locked.protocol == FaceGateDevice.PROTOCOL_FK:
+            number, reused = device_locked.allocate_lowest_free_number()
+        else:
+            number = device_locked.allocate_employee_number()
         enrollment = FaceGateEnrollment.objects.create(
             device=device_locked, user=user, device_employee_number=number,
         )
+        # A number the terminal may still hold someone's data under is wiped
+        # first, so the new student never inherits the previous person's face.
+        if reused:
+            queue_clean_slate(device_locked, number)
         # FK terminals: send the name + number down so the operator can pick
         # the person on the device instead of typing them in.
-        from .fk_commands import queue_user_push
         queue_user_push(enrollment)
         return enrollment
 
