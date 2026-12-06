@@ -20,6 +20,8 @@ That keeps this new hardware vendor's check-ins behaving identically to
 every other SchoolGate terminal a school might run side by side with it.
 """
 import base64
+import copy
+import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -30,7 +32,9 @@ from finance.services import sms_wallet_is_dry
 from rfid_attendance.services import _legacy_tenant_for_attendance
 from users.app_views import AttendanceClockError, _record_attendance_clock
 
-from .models import FaceGateDevice, FaceGateEnrollment
+from .models import ClassGateWindow, FaceGateDevice, FaceGateEnrollment, FaceGatePunch
+
+logger = logging.getLogger(__name__)
 
 
 def _photo_base64(user_obj):
@@ -147,42 +151,76 @@ def parse_device_note_time(school, note_time_str):
     return naive.replace(tzinfo=_school_tzinfo(school))
 
 
+STAFF_TEACHER_ATTENDANCE_ROLES = {'teacher', 'school_admin', 'principal', 'school_superadmin', 'super_admin', 'accountant'}
+
+
+def windows_for_student(school, gate_settings, student_profile):
+    """The clock-in / late / clock-out windows that apply to this student on a
+    face gate: their class's own times if the school set any, otherwise the
+    school's gate settings (the same ones the RFID gates use). Returns an
+    object with classify_event(time)."""
+    class_id = getattr(student_profile, 'current_class_id', None)
+    override = ClassGateWindow.objects.filter(tenant=school, class_ref_id=class_id).first() if class_id else None
+    if override is None:
+        return gate_settings
+    windows = copy.copy(gate_settings)  # never saved - only borrows classify_event
+    windows.early_start = override.early_start
+    windows.early_end = override.early_end
+    windows.clockout_start = override.clockout_start
+    windows.clockout_end = override.clockout_end
+    return windows
+
+
+def _log_punch(device, enrollment, user, person_type, occurred_at, window, action, outcome):
+    FaceGatePunch.objects.update_or_create(
+        device=device, user=user, occurred_at=occurred_at,
+        defaults={
+            'enrollment': enrollment, 'person_type': person_type, 'window': window or '',
+            'action': action, 'outcome': outcome,
+        },
+    )
+
+
 def record_checkin(device, enrollment, occurred_at):
-    """Turn one face-gate tap into a clock-in/out, exactly like an RFID
-    gate tap (see rfid_attendance.views._record_student_scan, which this
-    mirrors at a smaller scale - only the student path, since this first
-    pass doesn't cover staff biometric attendance yet).
+    """Turn one face-gate tap into attendance and a FaceGatePunch row.
+
+    Students follow the RFID gates' rules (clock-in / late / clock-out
+    windows, parent SMS), using their class's own times when set. Staff and
+    admins are clocked in and out on the same school windows, on the same
+    records the RFID gates write (TeacherAttendance, or hr.StaffAttendance for
+    non-teaching staff), with no SMS.
 
     Returns True if a new attendance event was actually recorded, False if
-    this was a replay of an already-processed `sendlog` entry (see
-    FaceGateEnrollment.last_note_time), the person isn't a student, or the
-    school's SMS wallet is dry (see finance.services.sms_wallet_is_dry).
-    Never raises - a clock-ordering conflict (e.g. "already clocked out
-    today") is swallowed rather than surfaced, since the device has no use
-    for an error and the protocol has no per-record failure reply anyway
-    (sendlog acks the whole batch at once).
+    this was a replay, the tap was ignored, or the school's SMS wallet is dry
+    (students, see finance.services.sms_wallet_is_dry). Never raises - a
+    clock-ordering conflict (e.g. "already clocked out today") is swallowed
+    rather than surfaced, since the device has no use for an error and the
+    protocol has no per-record failure reply anyway.
     """
+    if enrollment.last_note_time == occurred_at:
+        return False  # exact replay of the last tap we processed
+    if FaceGatePunch.objects.filter(device=device, user=enrollment.user, occurred_at=occurred_at).exists():
+        return False  # an older replay of a tap already logged
+
+    if getattr(enrollment.user, 'student_profile', None) is None:
+        return _record_staff_checkin(device, enrollment, occurred_at)
+    return _record_student_checkin(device, enrollment, occurred_at)
+
+
+def _record_student_checkin(device, enrollment, occurred_at):
     # rfid_attendance.views import is deferred to avoid a import-time
     # circular import (that module imports academic/users models at
     # module scope the same way this one does).
     from rfid_attendance.views import get_or_create_gate_settings, _send_gate_sms, _send_gate_sms_from_wallet
 
-    if enrollment.last_note_time == occurred_at:
-        return False  # exact replay of a note we already processed
-
     user = enrollment.user
-    student_profile = getattr(user, 'student_profile', None)
-    if student_profile is None:
-        # Staff biometric attendance isn't wired up yet (see module
-        # docstring) - record the tap as seen so it stops retrying, but do
-        # nothing else with it.
-        FaceGateEnrollment.objects.filter(pk=enrollment.pk).update(last_note_time=occurred_at)
-        return False
-
+    student_profile = user.student_profile
     school = device.tenant
-    gate_settings = get_or_create_gate_settings(school)
-    event = gate_settings.classify_event(occurred_at.time())
+    windows = windows_for_student(school, get_or_create_gate_settings(school), student_profile)
+    event = windows.classify_event(occurred_at.time())
+    punch = (device, enrollment, user, FaceGatePunch.PERSON_STUDENT, occurred_at, event)
     if event == 'too_early':
+        _log_punch(*punch, 'none', 'too_early')
         return False
 
     # Same deliberate exception to "billing never blocks the thing itself"
@@ -190,6 +228,7 @@ def record_checkin(device, enrollment, occurred_at):
     # finance.services.sms_wallet_is_dry) - a premium SchoolGate school
     # never draws from this wallet for gate texts at all, so it's exempt.
     if not (school.is_schoolgate and school.subscription_tier == 'premium') and sms_wallet_is_dry(school):
+        _log_punch(*punch, 'none', 'wallet_empty')
         return False
 
     tenant_obj = _legacy_tenant_for_attendance(school)
@@ -214,15 +253,14 @@ def record_checkin(device, enrollment, occurred_at):
         )
     except AttendanceClockError:
         FaceGateEnrollment.objects.filter(pk=enrollment.pk).update(last_note_time=occurred_at)
+        _log_punch(*punch, 'none', 'rejected')
         return False
 
     # No AttendanceRecord.idempotency_key here - that field is unique=True
-    # and keyed per-scan for the RFID desktop app's own retry mechanism
-    # (a client-generated token per tap); this app's replay protection is
-    # last_note_time below instead, so writing a same-device-wide value
-    # into idempotency_key would collide on this device's second ever
-    # check-in.
+    # and keyed per-scan for the RFID desktop app's own retry mechanism;
+    # this app's replay protection is last_note_time + FaceGatePunch instead.
     FaceGateEnrollment.objects.filter(pk=enrollment.pk).update(last_note_time=occurred_at)
+    _log_punch(*punch, action, 'recorded')
 
     if school.is_schoolgate and school.subscription_tier == 'premium':
         _send_gate_sms(school, user, student_profile, action, event, occurred_at=occurred_at)
@@ -230,3 +268,74 @@ def record_checkin(device, enrollment, occurred_at):
         _send_gate_sms_from_wallet(school, user, student_profile, action, event, occurred_at=occurred_at)
 
     return True
+
+
+def _record_staff_checkin(device, enrollment, occurred_at):
+    """Teachers/admins -> attendance.TeacherAttendance (what the RFID gates
+    use); role 'staff' with an HR profile -> hr.StaffAttendance. First tap of
+    the day clocks in (late if after the clock-in window), a later one clocks
+    out. No SMS."""
+    from rfid_attendance.views import MIN_SECONDS_BETWEEN_CLOCK_IN_AND_OUT, get_or_create_gate_settings
+
+    user = enrollment.user
+    school = device.tenant
+    event = get_or_create_gate_settings(school).classify_event(occurred_at.time())
+    punch = (device, enrollment, user, FaceGatePunch.PERSON_STAFF, occurred_at, event)
+    FaceGateEnrollment.objects.filter(pk=enrollment.pk).update(last_note_time=occurred_at)
+    if event == 'too_early':
+        _log_punch(*punch, 'none', 'too_early')
+        return False
+
+    hr_profile = getattr(user, 'hr_staff_profile', None)
+    if user.role == 'staff' and hr_profile is not None:
+        action, outcome = _staff_clock_hr(hr_profile, occurred_at, event, MIN_SECONDS_BETWEEN_CLOCK_IN_AND_OUT)
+    else:
+        action, outcome = _staff_clock_teacher(school, user, device, occurred_at, event, MIN_SECONDS_BETWEEN_CLOCK_IN_AND_OUT)
+    _log_punch(*punch, action, outcome)
+    return outcome == 'recorded'
+
+
+def _staff_clock_teacher(school, user, device, occurred_at, event, min_seconds):
+    from attendance.models import TeacherAttendance
+
+    today = occurred_at.date()
+    existing = TeacherAttendance.objects.filter(teacher=user, attendance_date=today).first()
+    if existing is None:
+        record = TeacherAttendance.objects.create(
+            teacher=user, tenant=school, status='late' if event == 'late' else 'present',
+            device_info=f'FaceGate terminal {device.device_id}'[:255],
+        )
+        # check_in_time / attendance_date are auto_now_add: backdate to the real tap.
+        TeacherAttendance.objects.filter(pk=record.pk).update(check_in_time=occurred_at, attendance_date=today)
+        return 'clock_in', 'recorded'
+    if existing.check_out_time is not None:
+        return 'none', 'already_out'
+    if event != 'clockout' and (occurred_at - existing.check_in_time).total_seconds() < min_seconds:
+        return 'none', 'too_soon'
+    TeacherAttendance.objects.filter(pk=existing.pk).update(check_out_time=occurred_at)
+    return 'clock_out', 'recorded'
+
+
+def _staff_clock_hr(profile, occurred_at, event, min_seconds):
+    from hr.models import StaffAttendance
+
+    today = occurred_at.date()
+    existing = StaffAttendance.objects.filter(staff=profile, date=today).first()
+    if existing is None or existing.check_in is None:
+        StaffAttendance.objects.update_or_create(
+            staff=profile, date=today,
+            defaults={
+                'status': StaffAttendance.LATE if event == 'late' else StaffAttendance.PRESENT,
+                'check_in': occurred_at.time().replace(microsecond=0),
+            },
+        )
+        return 'clock_in', 'recorded'
+    if existing.check_out is not None:
+        return 'none', 'already_out'
+    elapsed = (
+        datetime.combine(today, occurred_at.time()) - datetime.combine(today, existing.check_in)
+    ).total_seconds()
+    if event != 'clockout' and elapsed < min_seconds:
+        return 'none', 'too_soon'
+    StaffAttendance.objects.filter(pk=existing.pk).update(check_out=occurred_at.time().replace(microsecond=0))
+    return 'clock_out', 'recorded'

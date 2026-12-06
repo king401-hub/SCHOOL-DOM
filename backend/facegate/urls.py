@@ -31,4 +31,7 @@ urlpatterns = [
     path('fleet/devices/<uuid:device_pk>/enroll/', fleet_views.fleet_enroll, name='facegate-fleet-enroll'),
     path('fleet/devices/<uuid:device_pk>/unenroll/', fleet_views.fleet_unenroll, name='facegate-fleet-unenroll'),
     path('fleet/devices/<uuid:device_pk>/push-pending/', fleet_views.fleet_push_pending, name='facegate-fleet-push-pending'),
+    path('fleet/devices/<uuid:device_pk>/punches/', fleet_views.fleet_punches, name='facegate-fleet-punches'),
+    path('fleet/schools/<int:school_id>/gate-times/', fleet_views.fleet_gate_times, name='facegate-fleet-gate-times'),
+    path('fleet/schools/<int:school_id>/gate-times/set/', fleet_views.fleet_gate_times_set, name='facegate-fleet-gate-times-set'),
 ]

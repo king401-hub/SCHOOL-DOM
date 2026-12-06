@@ -22,6 +22,8 @@ let fgSelectedId = null;
 let fgRoster = [];
 let fgPollTimer = null;
 let fgModalMode = 'register'; // or 'edit'
+let fgPeople = 'students'; // or 'staff'
+let fgTimesSchoolId = null;
 
 function fgPill(cls, text) { return `<span class="pill ${cls}">${text}</span>`; }
 
@@ -109,9 +111,22 @@ function selectFaceGate(id) {
   $('#fg-only-enrolled').checked = false;
   $('#fg-detail').style.display = 'block';
   renderFgTable();
+  fgPeople = 'students';
+  $all('[data-fg-people]').forEach(b => b.classList.toggle('active', b.dataset.fgPeople === 'students'));
   refreshFgDetail();
   loadFgRoster();
+  loadFgPunches();
+  loadFgTimes(true);
   $('#fg-detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// How far the terminal's own clock is from the school's time, as last reported.
+function fgClockText(d) {
+  if (d.clock_skew_seconds === null || d.clock_skew_seconds === undefined) return '<span style="color:var(--muted)">Not reported yet</span>';
+  const secs = Math.abs(d.clock_skew_seconds);
+  if (secs < 90) return fgPill('pill-green', 'In sync');
+  const text = secs >= 3600 ? `${(secs / 3600).toFixed(1)} h` : `${Math.round(secs / 60)} min`;
+  return fgPill('pill-red', `${text} ${d.clock_skew_seconds > 0 ? 'fast' : 'slow'}`);
 }
 
 // An address change in the last 7 days is worth a look.
@@ -131,12 +146,14 @@ function refreshFgDetail() {
     <div class="detail-row"><span class="detail-label">${ICONS.school}School</span><span class="detail-value">${escapeHtml(d.school_name)}</span></div>
     <div class="detail-row"><span class="detail-label">${ICONS.laptop}Firmware</span><span class="detail-value">${escapeHtml(d.firmware_version || 'Not reported')}</span></div>
     <div class="detail-row"><span class="detail-label">${ICONS.clock}Last seen</span><span class="detail-value">${timeAgo(d.last_seen_at)}</span></div>
+    <div class="detail-row"><span class="detail-label">${ICONS.clock}School time</span><span class="detail-value">${escapeHtml(d.school_time.slice(11))} <span style="color:var(--muted);font-size:11px;">${escapeHtml(d.school_timezone)}</span></span></div>
+    <div class="detail-row"><span class="detail-label">${ICONS.clock}Terminal clock</span><span class="detail-value">${fgClockText(d)}</span></div>
     <div class="detail-row"><span class="detail-label">${ICONS.wifi}Connects from</span><span class="detail-value mono">${escapeHtml(d.last_ip || 'Not yet')}${fgIpChanged(d) ? ' ' + fgPill('pill-gold', 'IP changed') : ''}</span></div>
     ${fgIpChanged(d) ? `<div style="font-size:11.5px;color:var(--muted);padding:6px 0 0;">Was ${escapeHtml(d.previous_ip)} until ${timeAgo(d.ip_changed_at)}. Expected if the school's internet changed; otherwise check nobody else is using this serial.</div>` : ''}
     <div class="detail-row"><span class="detail-label">${ICONS.students}Enrolled</span><span class="detail-value">${d.enrolled} (${d.synced} captured)</span></div>
     <div class="detail-row"><span class="detail-label">${ICONS.refresh}Commands waiting</span><span class="detail-value">${d.pending_commands}</span></div>
     <div class="detail-actions">
-      <button class="btn btn-secondary" data-fg-action="sync">Sync clock</button>
+      <button class="btn btn-secondary" data-fg-action="sync">Set time from school</button>
       <button class="btn btn-secondary" data-fg-action="push">Resend names</button>
       <button class="btn btn-secondary" data-fg-action="edit">Rename / Move</button>
       ${d.is_active
@@ -187,13 +204,13 @@ async function loadFgRoster() {
   if (!fgSelectedId) return;
   const klass = $('#fg-class-select').value;
   const only = $('#fg-only-enrolled').checked ? 'enrolled' : '';
-  const qs = `?class=${encodeURIComponent(klass)}${only ? '&only=enrolled' : ''}`;
+  const qs = `?class=${encodeURIComponent(klass)}${only ? '&only=enrolled' : ''}${fgPeople === 'staff' ? '&people=staff' : ''}`;
   try {
     const res = await API.get(`${FG_API}${fgSelectedId}/roster/${qs}`);
     const select = $('#fg-class-select');
     const keep = select.value;
-    select.innerHTML = '<option value="">All classes</option>' + res.classes
-      .map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name || '(no class)')} (${c.count})</option>`).join('');
+    select.innerHTML = `<option value="">${fgPeople === 'staff' ? 'All staff' : 'All classes'}</option>` + res.classes
+      .map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.label || c.name || '(no class)')} (${c.count})</option>`).join('');
     select.value = keep;
     fgRoster = res.students;
     renderFgRoster();
@@ -233,6 +250,17 @@ function renderFgRoster() {
 
 function fgPicked() { return $all('.fg-pick:checked').map(c => c.value); }
 
+// Payload keys differ by tab: students are picked by profile id, staff by user id.
+function fgPayload(ids) { return fgPeople === 'staff' ? { staff_ids: ids } : { student_ids: ids }; }
+
+$all('[data-fg-people]').forEach(btn => btn.addEventListener('click', () => {
+  fgPeople = btn.dataset.fgPeople;
+  $all('[data-fg-people]').forEach(b => b.classList.toggle('active', b === btn));
+  $('#fg-class-select').value = '';
+  $('#fg-select-all').checked = false;
+  loadFgRoster();
+}));
+
 $('#fg-class-select').addEventListener('change', loadFgRoster);
 $('#fg-only-enrolled').addEventListener('change', loadFgRoster);
 $('#fg-select-all').addEventListener('change', e => $all('.fg-pick').forEach(c => { c.checked = e.target.checked; }));
@@ -247,20 +275,20 @@ async function fgEnrol(payload) {
 
 $('#fg-enrol-class-btn').addEventListener('click', () => {
   const klass = $('#fg-class-select').value;
-  if (!klass) return showToast('Pick a class first, or tick students and use Push selected.', true);
-  fgEnrol({ class_name: klass });
+  if (!klass) return showToast('Pick a class or role first, or tick people and use Push selected.', true);
+  fgEnrol(fgPeople === 'staff' ? { staff_role: klass } : { class_name: klass });
 });
 $('#fg-enrol-selected-btn').addEventListener('click', () => {
   const ids = fgPicked();
-  if (!ids.length) return showToast('Tick at least one student.', true);
-  fgEnrol({ student_ids: ids });
+  if (!ids.length) return showToast('Tick at least one person.', true);
+  fgEnrol(fgPayload(ids));
 });
 $('#fg-remove-selected-btn').addEventListener('click', async () => {
   const ids = fgPicked();
-  if (!ids.length) return showToast('Tick at least one student.', true);
-  if (!confirm(`Remove ${ids.length} student(s) from this terminal? Their captured face / palm / finger is deleted from it.`)) return;
+  if (!ids.length) return showToast('Tick at least one person.', true);
+  if (!confirm(`Remove ${ids.length} ${ids.length === 1 ? 'person' : 'people'} from this terminal? Their captured face / palm / finger is deleted from it.`)) return;
   try {
-    showToast((await API.post(`${FG_API}${fgSelectedId}/unenroll/`, { student_ids: ids })).message);
+    showToast((await API.post(`${FG_API}${fgSelectedId}/unenroll/`, fgPayload(ids))).message);
     loadFgRoster();
     loadFaceGatesView();
   } catch (err) { handleApiError(err); }
@@ -318,7 +346,7 @@ function startFaceGatePolling() {
   if (fgPollTimer) return;
   fgPollTimer = setInterval(() => {
     if ($('#view-facegates').style.display === 'none') return stopFaceGatePolling();
-    if (fgSelectedId) loadFgRoster();
+    if (fgSelectedId) { loadFgRoster(); loadFgPunches(); }
     loadFaceGatesView();
   }, FG_POLL_MS);
 }
@@ -326,4 +354,81 @@ function startFaceGatePolling() {
 function stopFaceGatePolling() {
   clearInterval(fgPollTimer);
   fgPollTimer = null;
+}
+
+
+// ---------------------------------------------------------------- Recent taps
+
+const FG_OUTCOME = {
+  recorded: ['pill-green', 'Recorded'], too_early: ['pill-muted', 'Too early'], too_soon: ['pill-muted', 'Too soon after clock-in'],
+  already_out: ['pill-muted', 'Already clocked out'], wallet_empty: ['pill-red', 'SMS wallet empty'], rejected: ['pill-red', 'Rejected'],
+};
+const FG_WINDOW = { early: 'Clock-in', late: 'Late', clockout: 'Clock-out', other: 'After clock-out', too_early: 'Before clock-in' };
+
+async function loadFgPunches() {
+  if (!fgSelectedId) return;
+  try {
+    const res = await API.get(`${FG_API}${fgSelectedId}/punches/`);
+    $('#fg-punch-sub').textContent = res.punches.length ? `Last ${res.punches.length}` : '';
+    $('#fg-punch-body').innerHTML = res.punches.length ? res.punches.map(p => {
+      const out = FG_OUTCOME[p.outcome] || ['pill-muted', p.outcome];
+      const result = p.outcome === 'recorded' ? p.action_label : out[1];
+      return `<tr>
+        <td class="mono">${escapeHtml(p.time)}</td>
+        <td>${escapeHtml(p.name)}${p.person_type === 'staff' ? ' ' + fgPill('pill-blue', 'Staff') : ''}</td>
+        <td>${escapeHtml(FG_WINDOW[p.window] || p.window || '')}</td>
+        <td>${fgPill(out[0], escapeHtml(result))}</td></tr>`;
+    }).join('') : '<tr><td colspan="4" style="padding:18px;text-align:center;color:var(--muted);">No taps yet.</td></tr>';
+  } catch (err) { /* a missed refresh just retries on the next tick */ }
+}
+
+// ---------------------------------------------------------------- Class gate times
+
+async function loadFgTimes(force) {
+  const d = currentFg();
+  if (!d) return;
+  if (!force && fgTimesSchoolId === d.school_id && $('#fg-times-body').children.length) return;
+  fgTimesSchoolId = d.school_id;
+  try {
+    const res = await API.get(`/api/facegate/fleet/schools/${d.school_id}/gate-times/`);
+    const s = res.school;
+    const input = (cls, val, ph) => `<input class="text-input fg-time ${cls}" type="time" value="${val || ''}" placeholder="${ph}" style="width:112px;padding:7px 8px;" />`;
+    $('#fg-times-body').innerHTML = `
+      <div style="padding:12px 20px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--border);">
+        School times (used by every class without its own, and by staff): clock-in opens <strong>${s.early_start}</strong>,
+        late from <strong>${s.early_end}</strong>, clock-out <strong>${s.clockout_start}</strong>&ndash;<strong>${s.clockout_end}</strong>.
+      </div>
+      <table><thead><tr><th>Class</th><th>Clock-in opens</th><th>Late from</th><th>Clock-out opens</th><th>Clock-out closes</th><th></th></tr></thead>
+      <tbody>${res.classes.map(c => `
+        <tr data-fg-class="${c.id}">
+          <td style="font-weight:700;">${escapeHtml(c.name)} ${c.custom ? fgPill('pill-blue', 'Custom') : ''}</td>
+          <td>${input('t-early_start', c.custom?.early_start, s.early_start)}</td>
+          <td>${input('t-early_end', c.custom?.early_end, s.early_end)}</td>
+          <td>${input('t-clockout_start', c.custom?.clockout_start, s.clockout_start)}</td>
+          <td>${input('t-clockout_end', c.custom?.clockout_end, s.clockout_end)}</td>
+          <td style="white-space:nowrap;">
+            <span class="card-link" data-fg-time-save="${c.id}">Save</span>
+            ${c.custom ? `&nbsp;&nbsp;<span class="card-link" style="color:var(--coral);" data-fg-time-reset="${c.id}">Use school times</span>` : ''}
+          </td>
+        </tr>`).join('') || '<tr><td colspan="6" style="padding:18px;text-align:center;color:var(--muted);">This school has no classes yet.</td></tr>'}
+      </tbody></table>`;
+    $all('[data-fg-time-save]').forEach(l => l.addEventListener('click', () => saveFgTimes(l.dataset.fgTimeSave)));
+    $all('[data-fg-time-reset]').forEach(l => l.addEventListener('click', () => saveFgTimes(l.dataset.fgTimeReset, true)));
+  } catch (err) { handleApiError(err); }
+}
+
+async function saveFgTimes(classId, reset) {
+  const d = currentFg();
+  if (!d) return;
+  const row = document.querySelector(`[data-fg-class="${classId}"]`);
+  const body = { class_id: Number(classId) };
+  if (reset) body.reset = true;
+  else ['early_start', 'early_end', 'clockout_start', 'clockout_end'].forEach(f => {
+    const el = row.querySelector('.t-' + f);
+    body[f] = el.value || el.placeholder;  // an untouched box keeps the school time shown in it
+  });
+  try {
+    showToast((await API.post(`/api/facegate/fleet/schools/${d.school_id}/gate-times/set/`, body)).message);
+    loadFgTimes(true);
+  } catch (err) { handleApiError(err); }
 }

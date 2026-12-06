@@ -200,6 +200,11 @@ def _handle_receive_cmd(device, data):
         FaceGateDevice.objects.filter(pk=device.pk).update(**updates)
 
     device_now = parse_io_time(device.tenant, data.get("fk_time"))
+    if device_now is not None:
+        FaceGateDevice.objects.filter(pk=device.pk).update(
+            clock_skew_seconds=int((device_now - timezone.now()).total_seconds()),
+            clock_reported_at=timezone.now(),
+        )
     if device_now is not None and abs(device_now - timezone.now()) > CLOCK_SKEW_WARNING:
         queued = fk_commands.queue_set_time(device)
         logger.warning(

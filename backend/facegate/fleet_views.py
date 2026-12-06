@@ -10,6 +10,7 @@ names and device numbers are pushed to the terminal (FK SET_USER_INFO, see
 fk_commands.py). The operator then captures each face / palm / finger on
 the terminal, and the roster turns green as `realtime_enroll_data` arrives.
 """
+import datetime
 import uuid
 from datetime import timedelta
 
@@ -22,11 +23,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.models import SchoolTenant
-from users.models import StudentProfile
+from users.models import StudentProfile, User
 
 from . import fk_commands
-from .models import FaceGateCommand, FaceGateDevice, FaceGateEnrollment
-from .services import enroll_user_on_device, unenroll_user_from_device
+from .models import ClassGateWindow, FaceGateCommand, FaceGateDevice, FaceGateEnrollment, FaceGatePunch
+from .services import _school_tzinfo, enroll_user_on_device, unenroll_user_from_device
 
 # FK terminals poll every few seconds; two minutes of silence means offline.
 ONLINE_WINDOW = timedelta(minutes=2)
@@ -64,6 +65,10 @@ def _device_row(device, now, counts=None, pending_commands=0):
         'is_active': device.is_active,
         'is_online': _is_online(device, now),
         'last_seen_at': device.last_seen_at,
+        'clock_skew_seconds': device.clock_skew_seconds,
+        'clock_reported_at': device.clock_reported_at,
+        'school_time': now.astimezone(_school_tzinfo(device.tenant)).strftime('%Y-%m-%d %H:%M:%S'),
+        'school_timezone': getattr(device.tenant, 'timezone', '') or str(timezone.get_default_timezone()),
         'last_ip': device.last_ip,
         'previous_ip': device.previous_ip,
         'ip_changed_at': device.ip_changed_at,
@@ -281,6 +286,17 @@ def fleet_delete(request, device_pk):
     return Response({'success': True})
 
 
+STAFF_ROLES = ('teacher', 'staff', 'school_admin', 'principal', 'school_superadmin', 'accountant')
+STAFF_ROLE_LABELS = {
+    'teacher': 'Teacher', 'staff': 'Staff', 'school_admin': 'Admin', 'principal': 'Principal',
+    'school_superadmin': 'School superadmin', 'accountant': 'Accountant',
+}
+
+
+def _staff_queryset(school):
+    return User.objects.filter(tenant=school, is_active=True, role__in=STAFF_ROLES)
+
+
 def _student_queryset(school):
     return StudentProfile.objects.filter(user__tenant=school, user__is_active=True).select_related('user', 'current_class')
 
@@ -297,6 +313,36 @@ def fleet_roster(request, device_pk):
     if device is None:
         return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
 
+    enrollments = {e.user_id: e for e in device.enrollments.all()}
+    only = str(request.query_params.get('only') or '').strip()
+    if str(request.query_params.get('people') or '').strip() == 'staff':
+        staff = _staff_queryset(device.tenant)
+        role = str(request.query_params.get('class') or '').strip()
+        roles = [{'name': r, 'count': staff.filter(role=r).count()} for r in STAFF_ROLES if staff.filter(role=r).exists()]
+        if role:
+            staff = staff.filter(role=role)
+        if only == 'enrolled':
+            staff = staff.filter(id__in=list(enrollments))
+        rows = []
+        for person in staff.order_by('role', 'last_name', 'first_name')[:2000]:
+            enrollment = enrollments.get(person.id)
+            rows.append({
+                'id': str(person.id), 'kind': 'staff',
+                'name': person.get_full_name() or person.email,
+                'student_id': person.email, 'admission_number': '',
+                'class_name': STAFF_ROLE_LABELS.get(person.role, person.role),
+                'device_number': enrollment.device_employee_number if enrollment else None,
+                'status': enrollment.status if enrollment else None,
+                'biometrics': [k for k in (enrollment.biometrics or '').split(',') if k] if enrollment else [],
+                'error': enrollment.error_message if enrollment else '',
+            })
+        return Response({
+            'success': True,
+            'device': _device_row(device, timezone.now(), _enrollment_counts([device.id]).get(device.id)),
+            'classes': [{'name': r['name'], 'label': STAFF_ROLE_LABELS.get(r['name'], r['name']), 'count': r['count']} for r in roles],
+            'students': rows,
+        })
+
     students = _student_queryset(device.tenant)
     classes = (
         students.values('current_class__name').annotate(total=Count('id')).order_by('current_class__name')
@@ -304,8 +350,6 @@ def fleet_roster(request, device_pk):
     class_name = str(request.query_params.get('class') or '').strip()
     if class_name:
         students = students.filter(current_class__name=class_name)
-    only = str(request.query_params.get('only') or '').strip()
-    enrollments = {e.user_id: e for e in device.enrollments.all()}
     if only == 'enrolled':
         students = students.filter(user_id__in=list(enrollments))
 
@@ -313,7 +357,7 @@ def fleet_roster(request, device_pk):
     for student in students.order_by('current_class__name', 'user__last_name', 'user__first_name')[:2000]:
         enrollment = enrollments.get(student.user_id)
         rows.append({
-            'id': str(student.id),
+            'id': str(student.id), 'kind': 'student',
             'name': student.user.get_full_name() or student.user.email,
             'student_id': student.student_id,
             'admission_number': student.admission_number,
@@ -331,7 +375,21 @@ def fleet_roster(request, device_pk):
     })
 
 
+def _selected_staff(device, data):
+    staff = _staff_queryset(device.tenant)
+    if data.get('all_staff'):
+        return staff
+    if data.get('staff_role'):
+        return staff.filter(role=str(data['staff_role']).strip())
+    ids = data.get('staff_ids') or []
+    if not isinstance(ids, list) or not ids:
+        return None
+    return staff.filter(id__in=_uuids(ids[:MAX_BATCH]))
+
+
 def _selected_students(device, data):
+    if not (data.get('all') or data.get('class_name') or data.get('student_ids')):
+        return None
     students = _student_queryset(device.tenant)
     if data.get('all'):
         return students
@@ -358,25 +416,32 @@ def fleet_enroll(request, device_pk):
     if not device.is_active:
         return _bad('This terminal is deactivated. Reactivate it first.')
     students = _selected_students(device, request.data)
-    if students is None:
-        return _bad('Pick a class or at least one student.')
+    staff = _selected_staff(device, request.data)
+    if students is None and staff is None:
+        return _bad('Pick a class or at least one person.')
+
+    people = []
+    if students is not None:
+        people += [s.user for s in students.order_by('current_class__name', 'user__last_name', 'user__first_name')[:MAX_BATCH]]
+    if staff is not None:
+        people += list(staff.order_by('role', 'last_name', 'first_name')[:MAX_BATCH])
 
     already = set(device.enrollments.values_list('user_id', flat=True))
     added = skipped = 0
     with transaction.atomic():
-        for student in students.order_by('current_class__name', 'user__last_name', 'user__first_name')[:MAX_BATCH]:
-            if student.user_id in already:
+        for person in people:
+            if person.id in already:
                 skipped += 1
                 continue
-            enroll_user_on_device(device, student.user)
+            enroll_user_on_device(device, person)
             added += 1
     if not added and not skipped:
-        return _bad('No matching students found.')
+        return _bad('No matching people found.')
     return Response({
         'success': True,
         'added': added,
         'already_enrolled': skipped,
-        'message': f'{added} student(s) queued for the terminal'
+        'message': f'{added} person(s) queued for the terminal'
                    + (f', {skipped} already on it' if skipped else '') + '.',
     })
 
@@ -390,16 +455,19 @@ def fleet_unenroll(request, device_pk):
     device = _get_device(device_pk)
     if device is None:
         return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
-    ids = request.data.get('student_ids') or []
-    if not isinstance(ids, list) or not ids:
-        return _bad('Pick at least one student.')
+    student_ids = request.data.get('student_ids') or []
+    staff_ids = request.data.get('staff_ids') or []
+    if not (isinstance(student_ids, list) and isinstance(staff_ids, list)) or not (student_ids or staff_ids):
+        return _bad('Pick at least one person.')
+    people = [s.user for s in _student_queryset(device.tenant).filter(id__in=_uuids(student_ids[:MAX_BATCH]))]
+    people += list(_staff_queryset(device.tenant).filter(id__in=_uuids(staff_ids[:MAX_BATCH])))
     removed = 0
     with transaction.atomic():
-        for student in _student_queryset(device.tenant).filter(id__in=_uuids(ids[:MAX_BATCH])):
-            if device.enrollments.filter(user_id=student.user_id).exists():
-                unenroll_user_from_device(device, student.user)
+        for person in people:
+            if device.enrollments.filter(user_id=person.id).exists():
+                unenroll_user_from_device(device, person)
                 removed += 1
-    return Response({'success': True, 'removed': removed, 'message': f'{removed} student(s) removed from the terminal.'})
+    return Response({'success': True, 'removed': removed, 'message': f'{removed} person(s) removed from the terminal.'})
 
 
 @api_view(['POST'])
@@ -428,3 +496,121 @@ def fleet_push_pending(request, device_pk):
         if command:
             queued += 1
     return Response({'success': True, 'queued': queued, 'message': f'{queued} name(s) queued for the terminal.'})
+
+
+PUNCH_LABELS = {'clock_in': 'Clock in', 'clock_out': 'Clock out', 'none': 'Ignored'}
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def fleet_punches(request, device_pk):
+    """The most recent taps this terminal reported and what came of each."""
+    forbidden = _require_superadmin(request.user)
+    if forbidden:
+        return forbidden
+    device = _get_device(device_pk)
+    if device is None:
+        return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
+    tz = _school_tzinfo(device.tenant)
+    rows = []
+    for punch in device.punches.select_related('user')[:40]:
+        rows.append({
+            'id': punch.pk,
+            'name': punch.user.get_full_name() or punch.user.email,
+            'person_type': punch.person_type,
+            'time': punch.occurred_at.astimezone(tz).strftime('%Y-%m-%d %H:%M:%S'),
+            'window': punch.window,
+            'action': punch.action,
+            'action_label': PUNCH_LABELS.get(punch.action, punch.action),
+            'outcome': punch.outcome,
+        })
+    return Response({'success': True, 'punches': rows})
+
+
+# ---------------------------------------------------------------- Gate times
+
+def _time_str(value):
+    return value.strftime('%H:%M')
+
+
+def _parse_time(value):
+    try:
+        return datetime.datetime.strptime(str(value).strip(), '%H:%M').time()
+    except (TypeError, ValueError):
+        return None
+
+
+def _school_classes(school):
+    from academic.models import Class
+    from rfid_attendance.services import _legacy_tenant_for_attendance
+
+    return Class.objects.filter(tenant=_legacy_tenant_for_attendance(school)).order_by('name', 'section')
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def fleet_gate_times(request, school_id):
+    """A school's face-gate times: its default windows (the same gate
+    settings the RFID gates use) and each class's own times, if any."""
+    forbidden = _require_superadmin(request.user)
+    if forbidden:
+        return forbidden
+    school = _school(school_id)
+    if school is None:
+        return _bad('School not found.', status.HTTP_404_NOT_FOUND)
+    from rfid_attendance.views import get_or_create_gate_settings
+
+    settings_row = get_or_create_gate_settings(school)
+    overrides = {w.class_ref_id: w for w in ClassGateWindow.objects.filter(tenant=school)}
+    classes = []
+    for klass in _school_classes(school):
+        window = overrides.get(klass.id)
+        classes.append({
+            'id': klass.id,
+            'name': f'{klass.name} {klass.section}'.strip() if klass.section else klass.name,
+            'custom': None if window is None else {
+                'early_start': _time_str(window.early_start), 'early_end': _time_str(window.early_end),
+                'clockout_start': _time_str(window.clockout_start), 'clockout_end': _time_str(window.clockout_end),
+            },
+        })
+    return Response({
+        'success': True,
+        'school': {
+            'id': str(school.id), 'name': school.name,
+            'early_start': _time_str(settings_row.early_start), 'early_end': _time_str(settings_row.early_end),
+            'clockout_start': _time_str(settings_row.clockout_start), 'clockout_end': _time_str(settings_row.clockout_end),
+        },
+        'classes': classes,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def fleet_gate_times_set(request, school_id):
+    """Set (or, with reset=true, clear) a class's own clock-in / late /
+    clock-out times. Times are HH:MM and must run in order: clock-in opens <
+    late starts < clock-out opens < clock-out closes."""
+    forbidden = _require_superadmin(request.user)
+    if forbidden:
+        return forbidden
+    school = _school(school_id)
+    if school is None:
+        return _bad('School not found.', status.HTTP_404_NOT_FOUND)
+    klass = _school_classes(school).filter(pk=request.data.get('class_id') or 0).first() \
+        if str(request.data.get('class_id') or '').isdigit() else None
+    if klass is None:
+        return _bad('Pick one of this school\'s classes.')
+
+    if request.data.get('reset'):
+        ClassGateWindow.objects.filter(tenant=school, class_ref=klass).delete()
+        return Response({'success': True, 'message': f'{klass.name} now uses the school times.'})
+
+    fields = ('early_start', 'early_end', 'clockout_start', 'clockout_end')
+    times = {f: _parse_time(request.data.get(f)) for f in fields}
+    if any(t is None for t in times.values()):
+        return _bad('Enter all four times as HH:MM, for example 07:30.')
+    ordered = [times[f] for f in fields]
+    if any(a >= b for a, b in zip(ordered, ordered[1:])):
+        return _bad('Times must run in order: clock-in opens, late starts, clock-out opens, clock-out closes.')
+    ClassGateWindow.objects.update_or_create(tenant=school, class_ref=klass, defaults=times)
+    return Response({'success': True, 'message': f'Times saved for {klass.name}.'})

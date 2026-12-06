@@ -148,6 +148,30 @@ would need `GET_ENROLL_DATA` / `SET_ENROLL_DATA`, which is not built.
 5. The terminal resends anything not acknowledged, so a resend of the same
    time for the same person is recorded once.
 
+**Class times.** In the panel, Face Gates -> select a terminal -> *Class gate
+times*, a class can have its own clock-in opens / late from / clock-out opens /
+clock-out closes. Its students are classified on those times on face gates;
+other classes and staff keep the school times. RFID gates always use the school
+times. "Use school times" removes a class's custom times.
+
+**Staff and admins.** Teachers, admins, principals, accountants and staff are
+enrolled from the *Staff & admins* tab (by person, or a whole role) and get a
+device number like students. Their taps use the school's windows: the first tap
+of the day is a clock-in (late if after the clock-in window), a later one a
+clock-out. Teachers and admins are written to the same attendance record the
+RFID gates use (`TeacherAttendance`); staff with an HR profile go to HR staff
+attendance. Staff get no SMS. A second tap within 3 hours of clocking in is
+ignored unless the clock-out window has opened.
+
+**Recent taps.** Every tap, including ignored ones (too early, too soon,
+already clocked out, SMS wallet empty), is kept in the punch log and shown
+under *Recent taps* in the panel, and in the Django admin as Face Gate Punches.
+
+**Terminal clock.** The panel shows the school's current time next to the
+terminal's own clock, and *Set time from school* sets the terminal to the
+school's time zone time. The terminal's clock is checked on every poll and
+corrected automatically if it drifts more than 10 minutes.
+
 ## 4. Set the device clock
 
 Set the terminal's date, time and time zone (WAT / UTC+1). Check-ins are

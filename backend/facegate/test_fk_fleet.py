@@ -192,6 +192,15 @@ class FkCommandQueueTests(TestCase):
         _post(self.client, "receive_cmd", {"fk_time": "20000101000000"})
         self.assertEqual(FaceGateCommand.objects.filter(cmd_code="SET_TIME").count(), 1)
 
+    def test_each_poll_records_how_far_the_terminal_clock_is_off(self):
+        from .services import _school_tzinfo
+
+        ahead = (timezone.now() + timedelta(hours=2)).astimezone(_school_tzinfo(self.school)).strftime("%Y%m%d%H%M%S")
+        _post(self.client, "receive_cmd", {"fk_time": ahead})
+        self.device.refresh_from_db()
+        self.assertAlmostEqual(self.device.clock_skew_seconds, 7200, delta=5)
+        self.assertIsNotNone(self.device.clock_reported_at)
+
     def test_set_time_body_has_the_school_wall_clock(self):
         command = fk_commands.queue_set_time(self.device, force=True)
         body = fk_commands.command_body(self.device, command)

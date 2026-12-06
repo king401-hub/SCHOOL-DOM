@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import FaceGateCommand, FaceGateDevice, FaceGateEnrollment
+from .models import ClassGateWindow, FaceGateCommand, FaceGateDevice, FaceGateEnrollment, FaceGatePunch
 
 
 @admin.register(FaceGateDevice)
@@ -26,3 +26,18 @@ class FaceGateCommandAdmin(admin.ModelAdmin):
     list_filter = ['status', 'cmd_code', 'device']
     readonly_fields = ['id', 'created_at', 'sent_at', 'completed_at']
     raw_id_fields = ['enrollment']
+
+
+@admin.register(FaceGatePunch)
+class FaceGatePunchAdmin(admin.ModelAdmin):
+    list_display = ['occurred_at', 'user', 'person_type', 'device', 'window', 'action', 'outcome']
+    list_filter = ['person_type', 'outcome', 'action', 'device']
+    search_fields = ['user__email', 'user__first_name', 'user__last_name']
+    raw_id_fields = ['user', 'enrollment']
+    readonly_fields = ['created_at']
+
+
+@admin.register(ClassGateWindow)
+class ClassGateWindowAdmin(admin.ModelAdmin):
+    list_display = ['tenant', 'class_ref', 'early_start', 'early_end', 'clockout_start', 'clockout_end']
+    list_filter = ['tenant']

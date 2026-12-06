@@ -412,6 +412,10 @@
               </div>
             </div>
             <div class="card-body">
+              <div style="display:flex;gap:6px;margin-bottom:12px;" id="fg-people-tabs">
+                <button class="filter-chip active" data-fg-people="students">Students</button>
+                <button class="filter-chip" data-fg-people="staff">Staff &amp; admins</button>
+              </div>
               <div id="fg-next-banner"></div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
                 <select id="fg-class-select" class="text-input" style="width:auto;min-width:170px;"></select>
@@ -429,6 +433,24 @@
             </div>
           </div>
         </div>
+      <div class="card" style="margin-top:16px;">
+        <div class="card-header">
+          <div>
+            <span class="card-title">Class gate times</span>
+            <div class="card-subtitle">Custom clock-in, late and clock-out times for a class on face gates. RFID gates keep the school times.</div>
+          </div>
+        </div>
+        <div class="card-body" id="fg-times-body" style="padding:0;"></div>
+      </div>
+      <div class="card" style="margin-top:16px;">
+        <div class="card-header"><span class="card-title">Recent taps</span><span class="card-subtitle" id="fg-punch-sub"></span></div>
+        <div class="card-body" style="padding:0;max-height:320px;overflow:auto;">
+          <table>
+            <thead><tr><th>Time</th><th>Person</th><th>Window</th><th>Result</th></tr></thead>
+            <tbody id="fg-punch-body"></tbody>
+          </table>
+        </div>
+      </div>
       </div>
     </div>
 

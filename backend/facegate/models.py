@@ -51,6 +51,11 @@ class FaceGateDevice(models.Model):
     # Port 8001 is open to the internet, so the serial number is the only
     # credential: we record the source address and flag changes so a
     # copied serial or a moved terminal is visible in the Face Gates screen.
+    # What the terminal's own clock said on its last poll, as seconds ahead
+    # (+) or behind (-) the server, and when. Shown in the panel next to the
+    # school's time so a drifting terminal is obvious.
+    clock_skew_seconds = models.IntegerField(null=True, blank=True)
+    clock_reported_at = models.DateTimeField(null=True, blank=True)
     last_ip = models.GenericIPAddressField(null=True, blank=True)
     previous_ip = models.GenericIPAddressField(null=True, blank=True)
     ip_changed_at = models.DateTimeField(null=True, blank=True)
@@ -225,3 +230,70 @@ class FaceGateCommand(models.Model):
 
     def __str__(self):
         return f'{self.cmd_code} #{self.pk} -> {self.device.device_id} ({self.status})'
+
+
+class FaceGatePunch(models.Model):
+    """Every tap a terminal reported, with how it was classified and what came
+    of it. This is the audit trail behind the attendance records: it keeps
+    taps that were ignored (too early, too soon after clocking in, wallet
+    empty) as well as the ones that became a clock-in or clock-out, for
+    students and staff alike."""
+
+    PERSON_STUDENT = 'student'
+    PERSON_STAFF = 'staff'
+
+    id = models.BigAutoField(primary_key=True)
+    device = models.ForeignKey(FaceGateDevice, on_delete=models.CASCADE, related_name='punches')
+    enrollment = models.ForeignKey(
+        FaceGateEnrollment, null=True, blank=True, on_delete=models.SET_NULL, related_name='punches',
+    )
+    user = models.ForeignKey('users.User', on_delete=models.CASCADE, related_name='facegate_punches')
+    person_type = models.CharField(max_length=10, default=PERSON_STUDENT)
+    occurred_at = models.DateTimeField()
+    # too_early / early / late / clockout / other - the window it fell in.
+    window = models.CharField(max_length=12, blank=True, default='')
+    # clock_in / clock_out / none
+    action = models.CharField(max_length=10, blank=True, default='none')
+    # recorded, or why not: too_early, too_soon, already_out, wallet_empty, rejected
+    outcome = models.CharField(max_length=20, default='recorded')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Face Gate Punch'
+        verbose_name_plural = 'Face Gate Punches'
+        ordering = ['-occurred_at', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['device', 'user', 'occurred_at'], name='unique_facegate_punch'),
+        ]
+        indexes = [models.Index(fields=['device', '-occurred_at'], name='facegate_punch_dev_time_idx')]
+
+    def __str__(self):
+        return f'{self.user_id} {self.occurred_at:%Y-%m-%d %H:%M} {self.action}/{self.outcome}'
+
+
+class ClassGateWindow(models.Model):
+    """Custom clock-in / late / clock-out times for one class, used instead of
+    the school's gate settings for that class's students on face gates.
+    RFID gates are unaffected. Same four boundaries as the school settings:
+    clock-in opens (early_start), clock-in closes and late begins
+    (early_end), clock-out opens (clockout_start), clock-out closes
+    (clockout_end)."""
+
+    id = models.BigAutoField(primary_key=True)
+    tenant = models.ForeignKey('core.SchoolTenant', on_delete=models.CASCADE, related_name='facegate_class_windows')
+    class_ref = models.ForeignKey('academic.Class', on_delete=models.CASCADE, related_name='facegate_windows')
+    early_start = models.TimeField()
+    early_end = models.TimeField()
+    clockout_start = models.TimeField()
+    clockout_end = models.TimeField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Class Gate Window'
+        verbose_name_plural = 'Class Gate Windows'
+        constraints = [
+            models.UniqueConstraint(fields=['tenant', 'class_ref'], name='unique_facegate_window_per_class'),
+        ]
+
+    def __str__(self):
+        return f'{self.class_ref_id} {self.early_start:%H:%M}-{self.early_end:%H:%M} / {self.clockout_start:%H:%M}-{self.clockout_end:%H:%M}'
