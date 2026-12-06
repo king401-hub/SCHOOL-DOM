@@ -114,6 +114,11 @@ function selectFaceGate(id) {
   $('#fg-detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+// An address change in the last 7 days is worth a look.
+function fgIpChanged(d) {
+  return !!(d.ip_changed_at && d.previous_ip && Date.now() - new Date(d.ip_changed_at).getTime() < 7 * 86400000);
+}
+
 function currentFg() { return fgDevices.find(d => d.id === fgSelectedId); }
 
 function refreshFgDetail() {
@@ -126,6 +131,8 @@ function refreshFgDetail() {
     <div class="detail-row"><span class="detail-label">${ICONS.school}School</span><span class="detail-value">${escapeHtml(d.school_name)}</span></div>
     <div class="detail-row"><span class="detail-label">${ICONS.laptop}Firmware</span><span class="detail-value">${escapeHtml(d.firmware_version || 'Not reported')}</span></div>
     <div class="detail-row"><span class="detail-label">${ICONS.clock}Last seen</span><span class="detail-value">${timeAgo(d.last_seen_at)}</span></div>
+    <div class="detail-row"><span class="detail-label">${ICONS.wifi}Connects from</span><span class="detail-value mono">${escapeHtml(d.last_ip || 'Not yet')}${fgIpChanged(d) ? ' ' + fgPill('pill-gold', 'IP changed') : ''}</span></div>
+    ${fgIpChanged(d) ? `<div style="font-size:11.5px;color:var(--muted);padding:6px 0 0;">Was ${escapeHtml(d.previous_ip)} until ${timeAgo(d.ip_changed_at)}. Expected if the school's internet changed; otherwise check nobody else is using this serial.</div>` : ''}
     <div class="detail-row"><span class="detail-label">${ICONS.students}Enrolled</span><span class="detail-value">${d.enrolled} (${d.synced} captured)</span></div>
     <div class="detail-row"><span class="detail-label">${ICONS.refresh}Commands waiting</span><span class="detail-value">${d.pending_commands}</span></div>
     <div class="detail-actions">
@@ -248,6 +255,18 @@ $('#fg-enrol-selected-btn').addEventListener('click', () => {
   if (!ids.length) return showToast('Tick at least one student.', true);
   fgEnrol({ student_ids: ids });
 });
+$('#fg-photos-btn').addEventListener('click', async () => {
+  const ids = fgPicked();
+  const klass = $('#fg-class-select').value;
+  const payload = ids.length ? { student_ids: ids } : (klass ? { class_name: klass } : null);
+  if (!payload) return showToast('Tick students (try one first) or pick a class.', true);
+  if (!confirm('Send profile pictures to the terminal for students not yet captured? Experimental: the terminal may or may not build a face from the photo. Try one student first and check the terminal.')) return;
+  try {
+    showToast((await API.post(`${FG_API}${fgSelectedId}/push-photos/`, payload)).message);
+    loadFgRoster();
+  } catch (err) { handleApiError(err); }
+});
+
 $('#fg-remove-selected-btn').addEventListener('click', async () => {
   const ids = fgPicked();
   if (!ids.length) return showToast('Tick at least one student.', true);

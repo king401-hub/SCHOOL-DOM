@@ -50,6 +50,10 @@ class Command(BaseCommand):
 
         push = sub.add_parser("push", help="Queue names that never reached the terminal (FK only).")
         push.add_argument("--device", required=True)
+        push.add_argument(
+            "--photos", action="store_true",
+            help="Also send profile pictures for everyone not yet captured (experimental).",
+        )
 
         sync = sub.add_parser("synctime", help="Set the terminal's clock from the server (FK only).")
         sync.add_argument("--device", required=True)
@@ -128,6 +132,19 @@ class Command(BaseCommand):
     def _push(self, options):
         device = self._device(options["device"])
         queued = 0
+        if options["photos"]:
+            sent = {"synced": 0, "no_photo": 0, "waiting": 0}
+            for enrollment in device.enrollments.select_related("user", "device"):
+                result = fk_commands.queue_photo_push(enrollment)
+                if isinstance(result, str):
+                    sent[result] = sent.get(result, 0) + 1
+                else:
+                    queued += 1
+            self.stdout.write(self.style.SUCCESS(
+                f"{queued} photo(s) queued; skipped: {sent['no_photo']} without a picture, "
+                f"{sent['synced']} already captured, {sent['waiting']} already waiting."
+            ))
+            return
         rows = device.enrollments.filter(
             status__in=[FaceGateEnrollment.STATUS_PENDING_ADD, FaceGateEnrollment.STATUS_FAILED],
         ).select_related("user", "device")

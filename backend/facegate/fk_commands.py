@@ -46,25 +46,94 @@ def _is_fk(device):
     return device.protocol == FaceGateDevice.PROTOCOL_FK
 
 
-def queue_user_push(enrollment):
+def queue_user_push(enrollment, with_photo=False):
     """Queue SET_USER_INFO for a PENDING_ADD enrolment on an FK terminal.
     No-op (returns None) for any other state or protocol, or if a push for
-    this enrolment is already waiting."""
+    this enrolment is already waiting. with_photo also sends the student's
+    SchoolDom profile picture (see photo_bytes)."""
     device = enrollment.device
     if not _is_fk(device) or enrollment.status != FaceGateEnrollment.STATUS_PENDING_ADD:
         return None
+    return _create_user_push(enrollment, with_photo)
+
+
+# Statuses where a person is on the terminal (or about to be) but has no
+# biometric captured yet, so re-sending their record is harmless. A SYNCED
+# person is never re-sent: that rebuilds the terminal's user table.
+PHOTO_PUSHABLE = (
+    FaceGateEnrollment.STATUS_PENDING_ADD,
+    FaceGateEnrollment.STATUS_ON_DEVICE,
+    FaceGateEnrollment.STATUS_FAILED,
+)
+
+
+def queue_photo_push(enrollment):
+    """Send name + profile picture for someone not yet captured. Returns the
+    command, or a reason string: 'synced', 'no_photo', 'waiting' or 'not_fk'."""
+    device = enrollment.device
+    if not _is_fk(device):
+        return 'not_fk'
+    if enrollment.status not in PHOTO_PUSHABLE:
+        return 'synced'
+    if photo_bytes(enrollment.user) is None:
+        return 'no_photo'
+    command = _create_user_push(enrollment, with_photo=True)
+    return command or 'waiting'
+
+
+def _create_user_push(enrollment, with_photo):
     if enrollment.commands.filter(cmd_code=FaceGateCommand.SET_USER_INFO, status__in=OPEN_STATUSES).exists():
         return None
+    if enrollment.status == FaceGateEnrollment.STATUS_FAILED:
+        FaceGateEnrollment.objects.filter(pk=enrollment.pk).update(
+            status=FaceGateEnrollment.STATUS_PENDING_ADD, error_message='', updated_at=timezone.now(),
+        )
+        enrollment.status = FaceGateEnrollment.STATUS_PENDING_ADD
+    params = {
+        'user_id': str(enrollment.device_employee_number),
+        'user_name': device_user_name(enrollment.user),
+        'user_privilege': 'USER',
+    }
+    if with_photo:
+        params['with_photo'] = True  # internal flag, stripped before delivery
     return FaceGateCommand.objects.create(
-        device=device,
-        enrollment=enrollment,
-        cmd_code=FaceGateCommand.SET_USER_INFO,
-        params={
-            'user_id': str(enrollment.device_employee_number),
-            'user_name': device_user_name(enrollment.user),
-            'user_privilege': 'USER',
-        },
+        device=enrollment.device, enrollment=enrollment,
+        cmd_code=FaceGateCommand.SET_USER_INFO, params=params,
     )
+
+
+# Terminal limits aren't documented for this firmware, so stay conservative:
+# a modest JPEG. Adjust here if the unit rejects or ignores photos.
+PHOTO_MAX_SIDE = 480
+PHOTO_MAX_BYTES = 100_000
+
+
+def photo_bytes(user):
+    """The user's profile picture as a modest RGB JPEG, or None if they have
+    none (or it can't be read)."""
+    picture = getattr(user, 'profile_picture', None)
+    if not picture:
+        return None
+    try:
+        import io
+
+        from PIL import Image, ImageOps
+
+        picture.open('rb')
+        try:
+            image = Image.open(picture)
+            image = ImageOps.exif_transpose(image).convert('RGB')
+        finally:
+            picture.close()
+        image.thumbnail((PHOTO_MAX_SIDE, PHOTO_MAX_SIDE))
+        for quality in (88, 80, 70, 60, 50):
+            buffer = io.BytesIO()
+            image.save(buffer, 'JPEG', quality=quality)
+            if buffer.tell() <= PHOTO_MAX_BYTES:
+                return buffer.getvalue()
+    except Exception:  # noqa: BLE001 - an unreadable picture just means no photo
+        logger.warning('Could not prepare profile picture for user %s', getattr(user, 'pk', '?'), exc_info=True)
+    return None
 
 
 def retry_user_push(enrollment):
@@ -136,12 +205,22 @@ def next_command(device):
 
 
 def command_body(device, command):
+    return command_payload(device, command)[0]
+
+
+def command_payload(device, command):
+    """(json params, binary or None) to put on the wire for this command."""
     params = dict(command.params or {})
+    binary = None
     if command.cmd_code == FaceGateCommand.SET_TIME and not params.get('time'):
         from .services import _school_tzinfo
 
         params['time'] = timezone.now().astimezone(_school_tzinfo(device.tenant)).strftime('%Y%m%d%H%M%S')
-    return params
+    if params.pop('with_photo', False) and command.enrollment_id:
+        binary = photo_bytes(command.enrollment.user)
+        if binary is not None:
+            params['user_photo'] = 'BIN_1'
+    return params, binary
 
 
 def _mark_push_failed(enrollment_id, message):

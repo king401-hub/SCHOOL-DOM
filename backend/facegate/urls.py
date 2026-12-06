@@ -31,4 +31,5 @@ urlpatterns = [
     path('fleet/devices/<uuid:device_pk>/enroll/', fleet_views.fleet_enroll, name='facegate-fleet-enroll'),
     path('fleet/devices/<uuid:device_pk>/unenroll/', fleet_views.fleet_unenroll, name='facegate-fleet-unenroll'),
     path('fleet/devices/<uuid:device_pk>/push-pending/', fleet_views.fleet_push_pending, name='facegate-fleet-push-pending'),
+    path('fleet/devices/<uuid:device_pk>/push-photos/', fleet_views.fleet_push_photos, name='facegate-fleet-push-photos'),
 ]

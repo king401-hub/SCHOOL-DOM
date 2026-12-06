@@ -51,6 +51,7 @@ import logging
 import struct
 from datetime import datetime, timedelta
 
+from django.core.cache import cache
 from django.http import HttpResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -88,12 +89,15 @@ def parse_body(raw):
     return data if isinstance(data, dict) else None
 
 
-def build_reply(trans_id, response_code="OK", status=200, cmd_code="", body_json=None):
+def build_reply(trans_id, response_code="OK", status=200, cmd_code="", body_json=None, binary=None):
     """Framed reply. With cmd_code, body_json is the command's parameters
-    (the firmware reads them from block 0, so the framing matters)."""
+    (the firmware reads them from block 0, so the framing matters); binary,
+    if given, follows as block 1 (the BIN_1 the JSON refers to)."""
     content = body_json if cmd_code else {"response_code": response_code}
     payload = json.dumps(content, ensure_ascii=False).encode("utf-8") + b"\x00"
     body = struct.pack("<I", len(payload)) + payload
+    if binary:
+        body += struct.pack("<I", len(binary)) + binary
     response = HttpResponse(body, content_type="application/octet-stream", status=status)
     response["response_code"] = response_code
     response["trans_id"] = str(trans_id)
@@ -223,6 +227,42 @@ def _handle_cmd_result(device, request, trans_id):
     fk_commands.apply_result(device, trans_id, return_code)
 
 
+# Port 8001 is reachable from the internet and the serial number is the only
+# credential, so an address that tries several unregistered serials is
+# guessing. A real terminal that is simply not registered yet only ever
+# sends its own one serial, so this never affects it.
+GUESS_WINDOW_SECONDS = 600
+GUESS_MAX_DISTINCT_SERIALS = 5
+
+
+def client_ip(request):
+    """nginx overwrites X-Forwarded-For with the real peer address."""
+    forwarded = str(request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",")[0].strip()
+    return forwarded or str(request.META.get("REMOTE_ADDR") or "").strip() or None
+
+
+def _too_many_guesses(ip, dev_id):
+    if not ip:
+        return False
+    key = f"fk_unreg:{ip}"
+    seen = cache.get(key) or []
+    if dev_id not in seen:
+        seen = (seen + [dev_id])[:GUESS_MAX_DISTINCT_SERIALS + 1]
+        cache.set(key, seen, GUESS_WINDOW_SECONDS)
+    return len(seen) > GUESS_MAX_DISTINCT_SERIALS
+
+
+def _track_source_ip(device, ip):
+    """Remember where the terminal connects from; note when that changes."""
+    if not ip or ip == device.last_ip:
+        return
+    updates = {"last_ip": ip}
+    if device.last_ip:
+        updates.update(previous_ip=device.last_ip, ip_changed_at=timezone.now())
+        logger.warning("FK device %s now connects from %s (was %s)", device.device_id, ip, device.last_ip)
+    FaceGateDevice.objects.filter(pk=device.pk).update(**updates)
+
+
 @csrf_exempt
 @require_POST
 def fk_device_api(request):
@@ -239,13 +279,18 @@ def fk_device_api(request):
     device = (
         FaceGateDevice.objects.select_related("tenant").filter(device_id=dev_id, is_active=True).first()
     )
+    ip = client_ip(request)
     if device is None:
+        if _too_many_guesses(ip, dev_id):
+            logger.warning("FK: %s is trying many unregistered serials (latest %s) - refused", ip, dev_id)
+            return HttpResponse(status=429)
         # Not acked on purpose: the terminal keeps its log and resends it
         # once the device is registered.
-        logger.warning("FK device %s (%s) is not registered in SchoolDom", dev_id, request_code)
+        logger.warning("FK device %s (%s) from %s is not registered in SchoolDom", dev_id, request_code, ip)
         return HttpResponse(status=403)
 
     FaceGateDevice.objects.filter(pk=device.pk).update(last_seen_at=timezone.now())
+    _track_source_ip(device, ip)
     data = parse_body(request.body) or {}
 
     if request_code == "realtime_glog":
@@ -257,10 +302,8 @@ def fk_device_api(request):
         command = fk_commands.next_command(device)
         if command is None:
             return build_reply(trans_id, "ERROR_NO_CMD")
-        return build_reply(
-            command.pk, "OK", cmd_code=command.cmd_code,
-            body_json=fk_commands.command_body(device, command),
-        )
+        params, binary = fk_commands.command_payload(device, command)
+        return build_reply(command.pk, "OK", cmd_code=command.cmd_code, body_json=params, binary=binary)
     elif request_code == "send_cmd_result":
         _handle_cmd_result(device, request, trans_id)
     else:

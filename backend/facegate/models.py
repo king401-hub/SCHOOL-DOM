@@ -47,6 +47,13 @@ class FaceGateDevice(models.Model):
     mac_address = models.CharField(max_length=31, blank=True, default='')
     is_active = models.BooleanField(default=True)
     last_seen_at = models.DateTimeField(null=True, blank=True)
+    # Where the terminal's requests came from (nginx's X-Forwarded-For).
+    # Port 8001 is open to the internet, so the serial number is the only
+    # credential: we record the source address and flag changes so a
+    # copied serial or a moved terminal is visible in the Face Gates screen.
+    last_ip = models.GenericIPAddressField(null=True, blank=True)
+    previous_ip = models.GenericIPAddressField(null=True, blank=True)
+    ip_changed_at = models.DateTimeField(null=True, blank=True)
 
     # Handed out sequentially to each new FaceGateEnrollment on this device -
     # the device's own `enrollid` field must be pure numeric, so a SchoolDom

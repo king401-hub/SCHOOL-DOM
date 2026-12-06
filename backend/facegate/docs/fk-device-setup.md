@@ -29,6 +29,10 @@ Two device quirks have to be handled here:
 Create `/etc/nginx/sites-available/schooldom-facegate`:
 
 ```nginx
+# Per-address limits (these two lines sit outside `server`, in the http scope).
+limit_req_zone $binary_remote_addr zone=fkgate:2m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=fkconn:2m;
+
 server {
     listen 8001;
     server_name _;
@@ -36,6 +40,9 @@ server {
     client_max_body_size 2m;
 
     location / {
+        limit_req zone=fkgate burst=60 nodelay;
+        limit_req_status 429;
+        limit_conn fkconn 20;
         proxy_pass http://unix:/run/schooldom.sock:/api/facegate/fk/;
         proxy_set_header Host schooldom.academy;
         proxy_set_header X-Forwarded-Host schooldom.academy;
@@ -65,9 +72,23 @@ assumed OK. If the site already exists, add those lines and
 Link it into `sites-enabled`, then check and reload:
 `ln -s ../sites-available/schooldom-facegate /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx`.
 
-Keep the firewall rule that lets only the school's public IP reach port 8001
-(`ufw allow from <school-ip> to any port 8001 proto tcp`). The device ID is
-the only credential this protocol sends.
+**Access control.** Port 8001 is open to the internet; school internet
+addresses change, so an IP allowlist kept dropping working terminals. Instead:
+
+- A terminal must be registered by serial number or it gets 403 (it keeps its
+  log and uploads it once registered).
+- One address trying more than 5 different unregistered serials in 10 minutes
+  is answered 429 - that is guessing, and a real unregistered terminal only
+  ever sends its own serial.
+- nginx limits each address to 30 requests a second.
+- The Face Gates screen shows the address each terminal connects from and
+  flags a change, so a copied serial or a moved terminal is visible.
+
+The serial is still the only credential, so treat it like a password: anyone
+who knows a registered serial could send check-ins for that school. If the
+terminal's server settings offer a communication key/password, set one and
+tell us so the server can require it. To remove an old allowlist rule:
+`ufw delete allow from <ip> to any port 8001 proto tcp` (see `ufw status numbered`).
 
 ## 2. Register the device and enrol students
 
@@ -98,6 +119,37 @@ Students already captured are never pushed again: a second `SET_USER_INFO` on
 an existing user makes the firmware rebuild its user table. Names longer than
 the terminal can show may be cut short on its screen.
 
+## 3b. Photos (experimental)
+
+**Push photos (test)** in the panel, or `facegate push --device <serial> --photos`,
+sends each not-yet-captured student's SchoolDom profile picture along with their
+name, so the terminal may build the face without the student present. Whether
+the firmware does that is unverified: try one student, then look for a face
+under *Captured* (or on the terminal). Pictures are sent as JPEG, at most 480
+pixels on the long side and 100 KB. Students with no picture are skipped, and
+anyone already captured is never re-sent.
+
+## 3c. How check-in time and attendance work
+
+1. The terminal stamps each tap with its own clock (`io_time`, local wall
+   time). That is why a wrong terminal clock gives wrong attendance - the
+   server now corrects it automatically (SET_TIME) when it drifts more than 10
+   minutes.
+2. The server reads that time as the school's local time (the school's
+   timezone setting).
+3. The school's **Gate Settings** (the same windows the RFID gates use)
+   classify the tap by time of day: before *clock-in opens* = ignored
+   (too early); inside the clock-in window = on time; after it closes and
+   before *clock-out opens* = late; inside the clock-out window = clock-out;
+   anything after clock-out closes = an ordinary tap, handled by the same clock in/out toggle. Defaults are
+   7:30-8:30 in, 13:00-16:00 out until the school changes them.
+4. The tap becomes a clock-in or clock-out on the student's attendance record
+   for that date, and the parent gets the same SMS as an RFID tap (free for
+   premium SchoolGate schools, otherwise from the school's SMS wallet; with an
+   empty wallet the tap is not recorded).
+5. The terminal resends anything not acknowledged, so a resend of the same
+   time for the same person is recorded once.
+
 ## 4. Set the device clock
 
 Set the terminal's date, time and time zone (WAT / UTC+1). Check-ins are
@@ -121,5 +173,4 @@ the server logs a warning on every poll. To check for it:
   press **Resend names** (or `facegate push`) to retry. Command formats follow
   community notes for FK firmware and have not all been run on this unit yet -
   check the first push in the panel's roster.
-- **Not built yet:** door open, pushing photos so faces enrol without the
-  student present.
+- **Not built yet:** door open from the panel; requiring a communication key.
