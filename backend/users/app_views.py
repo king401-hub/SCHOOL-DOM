@@ -7956,6 +7956,14 @@ def create_teacher(request):
     middle_name = str(request.data.get("middle_name") or "").strip() if "middle_name" in request.data else None
     last_name = str(request.data.get("last_name", "")).strip()
     phone = str(request.data.get("phone", "")).strip()
+    if phone:
+        try:
+            User.phone_regex(phone)
+        except DjangoValidationError as exc:
+            return Response(
+                {"success": False, "message": " ".join(exc.messages)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
     gender = str(request.data.get("gender", "")).strip()
     if gender and gender not in {"M", "F", "O", "N"}:
         return Response(
@@ -8115,12 +8123,26 @@ def teacher_detail(request, teacher_id):
             teacher_user.email = new_email
             user_update_fields.append("email")
 
-    for field in ("first_name", "middle_name", "last_name", "phone"):
+    for field in ("first_name", "middle_name", "last_name"):
         if field in request.data:
             new_value = str(request.data.get(field) or "").strip()
             if getattr(teacher_user, field) != new_value:
                 setattr(teacher_user, field, new_value)
                 user_update_fields.append(field)
+
+    if "phone" in request.data:
+        new_phone = str(request.data.get("phone") or "").strip()
+        if new_phone:
+            try:
+                User.phone_regex(new_phone)
+            except DjangoValidationError as exc:
+                return Response(
+                    {"success": False, "message": " ".join(exc.messages)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if teacher_user.phone != new_phone:
+            teacher_user.phone = new_phone
+            user_update_fields.append("phone")
 
     if "gender" in request.data:
         gender = str(request.data.get("gender") or "").strip()
