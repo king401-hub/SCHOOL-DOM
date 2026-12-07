@@ -103,9 +103,11 @@ def enroll_user_on_device(device, user):
         enrollment = FaceGateEnrollment.objects.create(
             device=device_locked, user=user, device_employee_number=number,
         )
-        # A number the terminal may still hold someone's data under is wiped
-        # first, so the new student never inherits the previous person's face.
-        if reused:
+        # A number SchoolDom used before may still hold the previous person's
+        # data on the terminal; wipe it first so the new student never inherits
+        # their face. If a check of the terminal says it holds nothing under
+        # this number, there is nothing to wipe and nothing is sent.
+        if reused and (device_locked.terminal_users_at is None or number in (device_locked.terminal_user_ids or [])):
             queue_clean_slate(device_locked, number)
         # FK terminals: send the name + number down so the operator can pick
         # the person on the device instead of typing them in.

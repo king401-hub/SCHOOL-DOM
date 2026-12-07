@@ -186,6 +186,52 @@ class TerminalUsersApiTests(TestCase):
         self.assertEqual(client.get(self.url + "terminal-users/").status_code, 403)
 
 
+class NeverTouchUsersSchoolDomDoesNotOwnTests(TestCase):
+    """People enrolled on the terminal by hand must not be overwritten or
+    deleted by SchoolDom reusing their number."""
+
+    def setUp(self):
+        cache.clear()
+        self.school = SchoolTenant.objects.create(name="Safe School", schema_name="facegate_safe_school")
+        self.device = FaceGateDevice.objects.create(tenant=self.school, device_id=DEV_ID)
+
+    def hold(self, ids):
+        from django.utils import timezone
+
+        FaceGateDevice.objects.filter(pk=self.device.pk).update(terminal_user_ids=ids, terminal_users_at=timezone.now())
+        self.device.refresh_from_db()
+
+    def test_a_number_the_terminal_holds_is_never_handed_out(self):
+        self.hold([1, 2, 4])  # three people enrolled by hand
+        a = enroll_user_on_device(self.device, _make_student(self.school, "Ada", "Able", "SF001"))
+        b = enroll_user_on_device(self.device, _make_student(self.school, "Ben", "Bell", "SF002"))
+        self.assertEqual((a.device_employee_number, b.device_employee_number), (3, 5))
+        # Pushing the new people sent no delete for anyone's number.
+        self.assertFalse(self.device.commands.filter(cmd_code="DELETE_USER").exists())
+
+    def test_a_reused_number_the_terminal_does_not_hold_needs_no_delete(self):
+        first = enroll_user_on_device(self.device, _make_student(self.school, "Ada", "Able", "SF003"))
+        FaceGateEnrollment.objects.filter(pk=first.pk).delete()
+        FaceGateCommand.objects.all().delete()
+        self.hold([])  # a fresh check: the terminal holds nobody
+        again = enroll_user_on_device(self.device, _make_student(self.school, "Ben", "Bell", "SF004"))
+        self.assertEqual(again.device_employee_number, first.device_employee_number)
+        self.assertFalse(self.device.commands.filter(cmd_code="DELETE_USER").exists())
+
+    def test_without_a_check_a_reused_number_is_still_wiped_first(self):
+        first = enroll_user_on_device(self.device, _make_student(self.school, "Ada", "Able", "SF005"))
+        FaceGateEnrollment.objects.filter(pk=first.pk).delete()
+        FaceGateCommand.objects.all().delete()
+        enroll_user_on_device(self.device, _make_student(self.school, "Ben", "Bell", "SF006"))
+        self.assertTrue(self.device.commands.filter(cmd_code="DELETE_USER").exists())
+
+    def test_checking_the_terminal_never_deletes_anything(self):
+        self.client = APIClient()
+        self.client.force_authenticate(User.objects.create_user(email="sa@safe.test", password="x", role="super_admin"))
+        self.client.post(f"/api/facegate/fleet/devices/{self.device.id}/scan-users/", {}, format="json")
+        self.assertEqual(list(self.device.commands.values_list("cmd_code", flat=True)), ["GET_USER_ID_LIST"])
+
+
 class TerminalUsersCommandTests(TestCase):
     def setUp(self):
         self.school = SchoolTenant.objects.create(name="Cmd School 2", schema_name="facegate_cmd2_school")

@@ -108,6 +108,10 @@ class FaceGateDevice(models.Model):
         hold someone's data under it (see fk_commands.queue_clean_slate).
         Same locking rule as allocate_employee_number."""
         taken = set(self.enrollments.values_list('device_employee_number', flat=True))
+        # Never hand out a number the terminal itself reported holding (someone
+        # enrolled there by hand): pushing a new person onto it, or wiping it
+        # first, would overwrite or delete that person's data.
+        taken |= {int(n) for n in (self.terminal_user_ids or [])}
         number = 1
         while number in taken:
             number += 1

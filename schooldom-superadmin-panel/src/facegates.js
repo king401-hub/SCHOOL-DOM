@@ -489,9 +489,9 @@ async function loadFgTermUsers() {
       <div style="background:var(--coral-soft);border-radius:var(--radius-sm);padding:12px 16px;margin-bottom:12px;">
         <div style="font-weight:700;font-size:13px;color:var(--coral);margin-bottom:6px;">${res.unknown.length} ID(s) on the terminal that SchoolDom doesn't know</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">${res.unknown.map(u =>
-          `<label style="font-size:13px;display:flex;align-items:center;gap:5px;"><input type="checkbox" class="fg-stray" value="${u.id}" checked /> ID ${u.id}</label>`).join('')}</div>
+          `<label style="font-size:13px;display:flex;align-items:center;gap:5px;"><input type="checkbox" class="fg-stray" value="${u.id}" /> ID ${u.id}</label>`).join('')}</div>
         <button class="btn btn-danger" id="fg-delete-ids-btn" style="padding:8px 14px;font-size:12.5px;">Delete ticked IDs from the terminal</button>
-        <span style="font-size:11.5px;color:var(--muted);margin-left:8px;">Their faces, palms and fingers are removed from the terminal.</span>
+        <span style="font-size:11.5px;color:var(--muted);margin-left:8px;">Nothing is ticked for you. Ticked IDs lose their faces, palms and fingers on the terminal.</span>
       </div>` : `<div style="font-size:13px;color:var(--green);margin-bottom:10px;">No unknown IDs on the terminal.</div>`;
     const missing = res.missing.length ? `
       <div style="font-size:12.5px;color:var(--gold);margin-bottom:8px;">Marked captured here but not on the terminal: ${res.missing.map(m => escapeHtml(m.name) + ' (ID ' + m.id + ')').join(', ')}. Capture them again.</div>` : '';
