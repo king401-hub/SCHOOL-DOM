@@ -15,7 +15,7 @@ from hr.models import StaffAttendance, StaffProfile
 from rfid_attendance.services import _legacy_tenant_for_attendance
 from users.models import StudentProfile, User
 
-from .models import ClassGateWindow, FaceGateDevice, FaceGateEnrollment, FaceGatePunch
+from .models import ClassGateWindow, FaceGateCommand, FaceGateDevice, FaceGateEnrollment, FaceGatePunch
 from .services import enroll_user_on_device, record_checkin
 from .tests import _make_student
 
@@ -179,6 +179,26 @@ class ClassTimesTests(_Base):
         staff, enrollment = self.staff_member("t9@times.test")
         self.assertTrue(record_checkin(self.device, enrollment, at(8, 0)))
 
+    def test_a_second_tap_soon_after_clocking_in_is_not_a_clock_out(self):
+        # 10:52 clock-in (late window), 11:16 tap: ignored, no early clock-out, no second SMS.
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(10, 52)))
+        self.assertFalse(record_checkin(self.device, self.enrollment, at(11, 16)))
+        record = AttendanceRecord.objects.get(student=self.student)
+        self.assertIsNotNone(record.clock_in_at)
+        self.assertIsNone(record.clock_out_at)
+        self.assertEqual(FaceGatePunch.objects.get(occurred_at=at(11, 16)).outcome, "too_soon")
+        self.assertEqual(self.sms.call_count, 1)
+
+    def test_the_clock_out_window_clocks_out_even_soon_after_clocking_in(self):
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(12, 50)))
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(13, 10)))  # clock-out window open
+        self.assertIsNotNone(AttendanceRecord.objects.get(student=self.student).clock_out_at)
+
+    def test_a_tap_hours_after_clocking_in_clocks_out(self):
+        record_checkin(self.device, self.enrollment, at(8, 0))
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(12, 30)))  # 4.5h later, still before clock-out opens
+        self.assertIsNotNone(AttendanceRecord.objects.get(student=self.student).clock_out_at)
+
     def test_a_student_tap_is_logged_even_when_the_sms_wallet_is_empty(self):
         with patch("facegate.services.sms_wallet_is_dry", return_value=True):
             self.assertFalse(record_checkin(self.device, self.enrollment, at(8, 0)))
@@ -311,6 +331,52 @@ class FleetStaffApiTests(_Base):
         removed = self.client.post(self.url + "unenroll/", {"staff_ids": [str(self.teacher.id)]}, format="json").json()
         self.assertEqual(removed["removed"], 1)
         self.assertEqual(self.device.enrollments.count(), 1)
+
+    def test_scanner_kiosk_service_accounts_are_not_listed_or_enrolled(self):
+        scanner = User.objects.create_user(
+            email="device-scn-036@scanner.schooldom.internal", password="x", role="staff", tenant=self.school,
+            first_name="SCN-036", last_name="SchoolDom Scanner",
+        )
+        listed = {r["student_id"] for r in self.client.get(self.url + "roster/?people=staff").json()["students"]}
+        self.assertNotIn(scanner.email, listed)
+        cache.clear()
+        self.client.post(self.url + "enroll/", {"all_staff": True}, format="json")
+        self.assertFalse(self.device.enrollments.filter(user=scanner).exists())
+        self.assertTrue(self.device.enrollments.filter(user=self.teacher).exists())
+
+    def test_cancel_pending_drops_waiting_pushes_and_frees_their_numbers(self):
+        waiting = enroll_user_on_device(self.device, self.teacher)
+        on_device = enroll_user_on_device(self.device, self.guard)
+        FaceGateEnrollment.objects.filter(pk=on_device.pk).update(status=FaceGateEnrollment.STATUS_ON_DEVICE)
+        cache.clear()
+        result = self.client.post(self.url + "cancel-pending/", {}, format="json").json()
+        self.assertEqual((result["cancelled"], result["in_flight"]), (1, 0))
+        self.assertFalse(FaceGateEnrollment.objects.filter(pk=waiting.pk).exists())
+        self.assertTrue(FaceGateEnrollment.objects.filter(pk=on_device.pk).exists())
+        command = FaceGateCommand.objects.get(cmd_code="SET_USER_INFO", params__user_id=str(waiting.device_employee_number))
+        self.assertEqual((command.status, command.return_code), ("error", "CANCELLED"))
+        # The freed number is handed out again.
+        again = enroll_user_on_device(self.device, self.teacher)
+        self.assertEqual(again.device_employee_number, waiting.device_employee_number)
+
+    def test_cancel_pending_can_target_selected_people_and_skips_ones_being_delivered(self):
+        a = enroll_user_on_device(self.device, self.teacher)
+        b = enroll_user_on_device(self.device, self.guard)
+        FaceGateCommand.objects.filter(enrollment=b).update(status=FaceGateCommand.STATUS_SENT)
+        cache.clear()
+        picked = self.client.post(self.url + "cancel-pending/", {"staff_ids": [str(self.teacher.id)]}, format="json").json()
+        self.assertEqual((picked["cancelled"], picked["in_flight"]), (1, 0))
+        self.assertFalse(FaceGateEnrollment.objects.filter(pk=a.pk).exists())
+        cache.clear()
+        everyone = self.client.post(self.url + "cancel-pending/", {}, format="json").json()
+        self.assertEqual((everyone["cancelled"], everyone["in_flight"]), (0, 1))
+        self.assertTrue(FaceGateEnrollment.objects.filter(pk=b.pk).exists())
+
+    def test_only_superadmins_can_cancel(self):
+        admin = User.objects.create_user(email="x@staff.test", password="x", role="school_admin", tenant=self.school)
+        client = APIClient()
+        client.force_authenticate(admin)
+        self.assertEqual(client.post(self.url + "cancel-pending/", {}, format="json").status_code, 403)
 
     def test_enrolling_nobody_is_an_error(self):
         self.assertEqual(self.client.post(self.url + "enroll/", {}, format="json").status_code, 400)

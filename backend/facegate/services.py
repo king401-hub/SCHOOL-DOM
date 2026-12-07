@@ -231,6 +231,21 @@ def _record_student_checkin(device, enrollment, occurred_at):
         _log_punch(*punch, 'none', 'wallet_empty')
         return False
 
+    # Same accidental-re-tap rule as the RFID gates: a second tap shortly after
+    # clocking in is not a clock-out, unless the clock-out window has opened.
+    if event != 'clockout':
+        from academic.models import AttendanceRecord
+        from rfid_attendance.views import MIN_SECONDS_BETWEEN_CLOCK_IN_AND_OUT
+
+        today_record = AttendanceRecord.objects.filter(student=user, date=occurred_at.date()).first()
+        if (
+            today_record is not None and today_record.clock_in_at and not today_record.clock_out_at
+            and (occurred_at - today_record.clock_in_at).total_seconds() < MIN_SECONDS_BETWEEN_CLOCK_IN_AND_OUT
+        ):
+            FaceGateEnrollment.objects.filter(pk=enrollment.pk).update(last_note_time=occurred_at)
+            _log_punch(*punch, 'none', 'too_soon')
+            return False
+
     tenant_obj = _legacy_tenant_for_attendance(school)
     no_location = {
         'latitude': None, 'longitude': None, 'accuracy': None,

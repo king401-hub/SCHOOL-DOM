@@ -293,8 +293,16 @@ STAFF_ROLE_LABELS = {
 }
 
 
+SCANNER_ACCOUNT_DOMAIN = '@scanner.schooldom.internal'
+
+
 def _staff_queryset(school):
-    return User.objects.filter(tenant=school, is_active=True, role__in=STAFF_ROLES)
+    """The school's people - not the service accounts behind the scanner kiosks
+    (device_fleet signs each kiosk in as a 'staff' user at this address)."""
+    return (
+        User.objects.filter(tenant=school, is_active=True, role__in=STAFF_ROLES)
+        .exclude(email__iendswith=SCANNER_ACCOUNT_DOMAIN)
+    )
 
 
 def _student_queryset(school):
@@ -647,3 +655,50 @@ def fleet_gate_times_set(request, school_id):
         return _bad(error)
     ClassGateWindow.objects.update_or_create(tenant=school, class_ref=klass, defaults=times)
     return Response({'success': True, 'message': f'Times saved for {klass.name}.'})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def fleet_cancel_pending(request, device_pk):
+    """Cancel pushes that have not reached the terminal yet (people still on
+    "Sending to terminal"): the waiting command is dropped and the person is
+    taken off the list, which frees their number. Anyone whose name is already
+    on the terminal, or being delivered right now, is left alone - remove them
+    with Remove selected instead. With no ids given, every waiting push is
+    cancelled."""
+    forbidden = _require_superadmin(request.user)
+    if forbidden:
+        return forbidden
+    device = _get_device(device_pk)
+    if device is None:
+        return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
+
+    student_ids = request.data.get('student_ids') or []
+    staff_ids = request.data.get('staff_ids') or []
+    if not (isinstance(student_ids, list) and isinstance(staff_ids, list)):
+        return _bad('Pick people from the list.')
+
+    waiting = device.enrollments.filter(status=FaceGateEnrollment.STATUS_PENDING_ADD)
+    if student_ids or staff_ids:
+        user_ids = list(
+            _student_queryset(device.tenant).filter(id__in=_uuids(student_ids[:MAX_BATCH])).values_list('user_id', flat=True)
+        ) + list(
+            _staff_queryset(device.tenant).filter(id__in=_uuids(staff_ids[:MAX_BATCH])).values_list('id', flat=True)
+        )
+        waiting = waiting.filter(user_id__in=user_ids)
+
+    cancelled = in_flight = 0
+    with transaction.atomic():
+        for enrollment in waiting:
+            if enrollment.commands.filter(status=FaceGateCommand.STATUS_SENT).exists():
+                in_flight += 1  # the terminal may already have it
+                continue
+            enrollment.commands.filter(status=FaceGateCommand.STATUS_QUEUED).update(
+                status=FaceGateCommand.STATUS_ERROR, return_code='CANCELLED', completed_at=timezone.now(),
+            )
+            enrollment.delete()
+            cancelled += 1
+    message = f'{cancelled} push(es) cancelled.'
+    if in_flight:
+        message += f' {in_flight} already being delivered - remove them after they arrive.'
+    return Response({'success': True, 'cancelled': cancelled, 'in_flight': in_flight, 'message': message})

@@ -283,6 +283,19 @@ $('#fg-enrol-selected-btn').addEventListener('click', () => {
   if (!ids.length) return showToast('Tick at least one person.', true);
   fgEnrol(fgPayload(ids));
 });
+$('#fg-cancel-pending-btn').addEventListener('click', async () => {
+  const ids = fgPicked();
+  const waiting = fgRoster.filter(r => r.status === 'pending_add').length;
+  if (!waiting) return showToast('Nothing is waiting to be sent.', true);
+  const scope = ids.length ? 'the ticked people who are still waiting' : `all ${waiting} waiting`;
+  if (!confirm(`Cancel ${scope}? Anyone already on the terminal is left alone - use Remove selected for them.`)) return;
+  try {
+    showToast((await API.post(`${FG_API}${fgSelectedId}/cancel-pending/`, ids.length ? fgPayload(ids) : {})).message);
+    loadFgRoster();
+    loadFaceGatesView();
+  } catch (err) { handleApiError(err); }
+});
+
 $('#fg-remove-selected-btn').addEventListener('click', async () => {
   const ids = fgPicked();
   if (!ids.length) return showToast('Tick at least one person.', true);
