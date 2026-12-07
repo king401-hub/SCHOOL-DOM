@@ -394,9 +394,16 @@ async function loadFgTimes(force) {
     const s = res.school;
     const input = (cls, val, ph) => `<input class="text-input fg-time ${cls}" type="time" value="${val || ''}" placeholder="${ph}" style="width:112px;padding:7px 8px;" />`;
     $('#fg-times-body').innerHTML = `
-      <div style="padding:12px 20px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--border);">
-        School times (used by every class without its own, and by staff): clock-in opens <strong>${s.early_start}</strong>,
-        late from <strong>${s.early_end}</strong>, clock-out <strong>${s.clockout_start}</strong>&ndash;<strong>${s.clockout_end}</strong>.
+      <div style="padding:14px 20px;border-bottom:1px solid var(--border);">
+        <div style="font-weight:700;font-size:13px;margin-bottom:2px;">Whole school times</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Used by every class without its own times, and by staff and admins. These are the school's gate settings, so the RFID gates use them too.</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;" id="fg-school-times">
+          <label style="font-size:11.5px;color:var(--muted);">Clock-in opens<br>${input('s-early_start', s.early_start, '')}</label>
+          <label style="font-size:11.5px;color:var(--muted);">Late from<br>${input('s-early_end', s.early_end, '')}</label>
+          <label style="font-size:11.5px;color:var(--muted);">Clock-out opens<br>${input('s-clockout_start', s.clockout_start, '')}</label>
+          <label style="font-size:11.5px;color:var(--muted);">Clock-out closes<br>${input('s-clockout_end', s.clockout_end, '')}</label>
+          <button class="btn btn-primary" id="fg-school-times-save" style="padding:9px 16px;font-size:12.5px;">Save school times</button>
+        </div>
       </div>
       <table><thead><tr><th>Class</th><th>Clock-in opens</th><th>Late from</th><th>Clock-out opens</th><th>Clock-out closes</th><th></th></tr></thead>
       <tbody>${res.classes.map(c => `
@@ -412,6 +419,7 @@ async function loadFgTimes(force) {
           </td>
         </tr>`).join('') || '<tr><td colspan="6" style="padding:18px;text-align:center;color:var(--muted);">This school has no classes yet.</td></tr>'}
       </tbody></table>`;
+    $('#fg-school-times-save').addEventListener('click', saveFgSchoolTimes);
     $all('[data-fg-time-save]').forEach(l => l.addEventListener('click', () => saveFgTimes(l.dataset.fgTimeSave)));
     $all('[data-fg-time-reset]').forEach(l => l.addEventListener('click', () => saveFgTimes(l.dataset.fgTimeReset, true)));
   } catch (err) { handleApiError(err); }
@@ -429,6 +437,19 @@ async function saveFgTimes(classId, reset) {
   });
   try {
     showToast((await API.post(`/api/facegate/fleet/schools/${d.school_id}/gate-times/set/`, body)).message);
+    loadFgTimes(true);
+  } catch (err) { handleApiError(err); }
+}
+
+async function saveFgSchoolTimes() {
+  const d = currentFg();
+  if (!d) return;
+  const body = {};
+  ['early_start', 'early_end', 'clockout_start', 'clockout_end'].forEach(f => {
+    body[f] = document.querySelector('#fg-school-times .s-' + f).value;
+  });
+  try {
+    showToast((await API.post(`/api/facegate/fleet/schools/${d.school_id}/gate-times/school/`, body)).message);
     loadFgTimes(true);
   } catch (err) { handleApiError(err); }
 }

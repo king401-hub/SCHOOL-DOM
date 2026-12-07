@@ -218,6 +218,41 @@ class FleetTimesApiTests(_Base):
         self.assertEqual(self.post(reset=True).status_code, 200)
         self.assertFalse(ClassGateWindow.objects.exists())
 
+    def test_the_whole_school_times_can_be_set_and_take_effect(self):
+        cache.clear()
+        response = self.client.post(self.base + "school/", {
+            "early_start": "08:00", "early_end": "09:00", "clockout_start": "14:00", "clockout_end": "16:30",
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        school = self.client.get(self.base).json()["school"]
+        self.assertEqual((school["early_start"], school["early_end"]), ("08:00", "09:00"))
+        self.assertEqual((school["clockout_start"], school["clockout_end"]), ("14:00", "16:30"))
+
+        # Staff use the school times: 7:45 is now before clock-in opens.
+        teacher = User.objects.create_user(email="st@times.test", password="x", role="teacher", tenant=self.school)
+        device = FaceGateDevice.objects.create(tenant=self.school, device_id="SCHOOLTIMES1")
+        enrollment = enroll_user_on_device(device, teacher)
+        self.assertFalse(record_checkin(device, enrollment, at(7, 45)))
+        self.assertEqual(FaceGatePunch.objects.get().outcome, "too_early")
+        self.assertTrue(record_checkin(device, enrollment, at(8, 30)))
+
+    def test_school_times_must_be_valid_and_in_order(self):
+        cache.clear()
+        bad = self.client.post(self.base + "school/", {
+            "early_start": "09:00", "early_end": "08:00", "clockout_start": "14:00", "clockout_end": "16:00",
+        }, format="json")
+        self.assertEqual(bad.status_code, 400)
+        cache.clear()
+        missing = self.client.post(self.base + "school/", {"early_start": "08:00"}, format="json")
+        self.assertEqual(missing.status_code, 400)
+        self.assertEqual(self.client.get(self.base).json()["school"]["early_start"], "07:30")
+
+    def test_only_superadmins_can_set_school_times(self):
+        admin = User.objects.create_user(email="sch@times.test", password="x", role="school_admin", tenant=self.school)
+        client = APIClient()
+        client.force_authenticate(admin)
+        self.assertEqual(client.post(self.base + "school/", {}, format="json").status_code, 403)
+
     def test_times_must_be_valid_and_in_order(self):
         self.assertEqual(self.post(**self.good(early_start="nine")).status_code, 400)
         self.assertEqual(self.post(**self.good(early_end="08:00")).status_code, 400)

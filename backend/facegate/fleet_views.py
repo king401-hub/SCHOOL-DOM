@@ -584,6 +584,43 @@ def fleet_gate_times(request, school_id):
     })
 
 
+def _validated_times(data):
+    """(times dict, error message). Four HH:MM values in strictly increasing order."""
+    fields = ('early_start', 'early_end', 'clockout_start', 'clockout_end')
+    times = {f: _parse_time(data.get(f)) for f in fields}
+    if any(t is None for t in times.values()):
+        return None, 'Enter all four times as HH:MM, for example 07:30.'
+    ordered = [times[f] for f in fields]
+    if any(a >= b for a, b in zip(ordered, ordered[1:])):
+        return None, 'Times must run in order: clock-in opens, late starts, clock-out opens, clock-out closes.'
+    return times, None
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def fleet_gate_times_school(request, school_id):
+    """Set the whole school's clock-in / late / clock-out times. These are the
+    school's gate settings, the same ones the RFID gates read, so a change here
+    applies to them too, to staff on face gates, and to every class without its
+    own times."""
+    forbidden = _require_superadmin(request.user)
+    if forbidden:
+        return forbidden
+    school = _school(school_id)
+    if school is None:
+        return _bad('School not found.', status.HTTP_404_NOT_FOUND)
+    times, error = _validated_times(request.data)
+    if error:
+        return _bad(error)
+    from rfid_attendance.views import get_or_create_gate_settings
+
+    settings_row = get_or_create_gate_settings(school)
+    for field, value in times.items():
+        setattr(settings_row, field, value)
+    settings_row.save(update_fields=[*times, 'updated_at'])
+    return Response({'success': True, 'message': f'School times saved for {school.name}.'})
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def fleet_gate_times_set(request, school_id):
@@ -605,12 +642,8 @@ def fleet_gate_times_set(request, school_id):
         ClassGateWindow.objects.filter(tenant=school, class_ref=klass).delete()
         return Response({'success': True, 'message': f'{klass.name} now uses the school times.'})
 
-    fields = ('early_start', 'early_end', 'clockout_start', 'clockout_end')
-    times = {f: _parse_time(request.data.get(f)) for f in fields}
-    if any(t is None for t in times.values()):
-        return _bad('Enter all four times as HH:MM, for example 07:30.')
-    ordered = [times[f] for f in fields]
-    if any(a >= b for a, b in zip(ordered, ordered[1:])):
-        return _bad('Times must run in order: clock-in opens, late starts, clock-out opens, clock-out closes.')
+    times, error = _validated_times(request.data)
+    if error:
+        return _bad(error)
     ClassGateWindow.objects.update_or_create(tenant=school, class_ref=klass, defaults=times)
     return Response({'success': True, 'message': f'Times saved for {klass.name}.'})

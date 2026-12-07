@@ -148,8 +148,10 @@ would need `GET_ENROLL_DATA` / `SET_ENROLL_DATA`, which is not built.
 5. The terminal resends anything not acknowledged, so a resend of the same
    time for the same person is recorded once.
 
-**Class times.** In the panel, Face Gates -> select a terminal -> *Class gate
-times*, a class can have its own clock-in opens / late from / clock-out opens /
+**School and class times.** In the panel, Face Gates -> select a terminal ->
+*Gate times*, *Whole school times* sets the school's clock-in / late /
+clock-out times (the school's gate settings, shared with the RFID gates, so a
+change applies there too). Below it, a class can have its own clock-in opens / late from / clock-out opens /
 clock-out closes. Its students are classified on those times on face gates;
 other classes and staff keep the school times. RFID gates always use the school
 times. "Use school times" removes a class's custom times.

@@ -34,4 +34,5 @@ urlpatterns = [
     path('fleet/devices/<uuid:device_pk>/punches/', fleet_views.fleet_punches, name='facegate-fleet-punches'),
     path('fleet/schools/<int:school_id>/gate-times/', fleet_views.fleet_gate_times, name='facegate-fleet-gate-times'),
     path('fleet/schools/<int:school_id>/gate-times/set/', fleet_views.fleet_gate_times_set, name='facegate-fleet-gate-times-set'),
+    path('fleet/schools/<int:school_id>/gate-times/school/', fleet_views.fleet_gate_times_school, name='facegate-fleet-gate-times-school'),
 ]
