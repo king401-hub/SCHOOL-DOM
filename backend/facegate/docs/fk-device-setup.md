@@ -119,6 +119,30 @@ Students already captured are never pushed again: a second `SET_USER_INFO` on
 an existing user makes the firmware rebuild its user table. Names longer than
 the terminal can show may be cut short on its screen.
 
+## 3a. "Duplicate face" refusals and unknown IDs
+
+A terminal refuses to capture a face that matches one it already holds under
+another ID. Deleting a person in SchoolDom only deletes the ID SchoolDom knows
+(the terminal answers `ERROR_NO_ID` when the ID was already gone), so a copy
+under an ID SchoolDom has never heard of keeps blocking the capture - for
+example someone removed by hand on the terminal, or enrolled there earlier.
+
+In the panel, *Terminal users* -> **Check terminal users** asks the terminal
+for the IDs it holds (`GET_USER_ID_LIST`, answered within a few seconds) and
+lists any that SchoolDom does not know. **Delete ticked IDs from the terminal**
+removes them, and the terminal then accepts the capture. IDs held by someone
+enrolled in SchoolDom are never deleted from here; use *Remove selected* for
+them. From the shell:
+
+```
+./venv/bin/python manage.py facegate scan --device <serial>
+./venv/bin/python manage.py facegate users --device <serial>
+./venv/bin/python manage.py facegate deleteid --device <serial> --id 7 13
+```
+
+The terminal lists only people with a captured face, palm or finger, which is
+the set that can cause a duplicate. If it has none it may not answer at all.
+
 ## 3b. Photos
 
 Profile pictures cannot be pushed to this firmware: it answers a

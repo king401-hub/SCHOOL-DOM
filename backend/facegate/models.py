@@ -54,6 +54,11 @@ class FaceGateDevice(models.Model):
     # What the terminal's own clock said on its last poll, as seconds ahead
     # (+) or behind (-) the server, and when. Shown in the panel next to the
     # school's time so a drifting terminal is obvious.
+    # The user IDs the terminal said it holds (GET_USER_ID_LIST) and when. The
+    # terminal only lists people with a captured biometric, which is exactly
+    # who can block a new capture as a duplicate.
+    terminal_user_ids = models.JSONField(default=list, blank=True)
+    terminal_users_at = models.DateTimeField(null=True, blank=True)
     clock_skew_seconds = models.IntegerField(null=True, blank=True)
     clock_reported_at = models.DateTimeField(null=True, blank=True)
     last_ip = models.GenericIPAddressField(null=True, blank=True)
@@ -196,6 +201,7 @@ class FaceGateCommand(models.Model):
     SET_USER_INFO = 'SET_USER_INFO'
     DELETE_USER = 'DELETE_USER'
     SET_TIME = 'SET_TIME'
+    GET_USER_ID_LIST = 'GET_USER_ID_LIST'
 
     STATUS_QUEUED = 'queued'
     STATUS_SENT = 'sent'

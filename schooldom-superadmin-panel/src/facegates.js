@@ -117,6 +117,7 @@ function selectFaceGate(id) {
   loadFgRoster();
   loadFgPunches();
   loadFgTimes(true);
+  loadFgTermUsers();
   $('#fg-detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -464,5 +465,67 @@ async function saveFgSchoolTimes() {
   try {
     showToast((await API.post(`/api/facegate/fleet/schools/${d.school_id}/gate-times/school/`, body)).message);
     loadFgTimes(true);
+  } catch (err) { handleApiError(err); }
+}
+
+
+// ---------------------------------------------------------------- Terminal users
+
+let fgScanTimer = null;
+
+function stopFgScanWait() { clearInterval(fgScanTimer); fgScanTimer = null; $('#fg-scan-btn').disabled = false; $('#fg-scan-btn').textContent = 'Check terminal users'; }
+
+async function loadFgTermUsers() {
+  if (!fgSelectedId) return null;
+  try {
+    const res = await API.get(`${FG_API}${fgSelectedId}/terminal-users/`);
+    const body = $('#fg-termusers-body');
+    if (!res.scanned_at) {
+      body.innerHTML = '<span style="color:var(--muted);font-size:12.5px;">Press "Check terminal users" to ask the terminal for its list.</span>';
+      return res;
+    }
+    const when = new Date(res.scanned_at).toLocaleString();
+    const unknown = res.unknown.length ? `
+      <div style="background:var(--coral-soft);border-radius:var(--radius-sm);padding:12px 16px;margin-bottom:12px;">
+        <div style="font-weight:700;font-size:13px;color:var(--coral);margin-bottom:6px;">${res.unknown.length} ID(s) on the terminal that SchoolDom doesn't know</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">${res.unknown.map(u =>
+          `<label style="font-size:13px;display:flex;align-items:center;gap:5px;"><input type="checkbox" class="fg-stray" value="${u.id}" checked /> ID ${u.id}</label>`).join('')}</div>
+        <button class="btn btn-danger" id="fg-delete-ids-btn" style="padding:8px 14px;font-size:12.5px;">Delete ticked IDs from the terminal</button>
+        <span style="font-size:11.5px;color:var(--muted);margin-left:8px;">Their faces, palms and fingers are removed from the terminal.</span>
+      </div>` : `<div style="font-size:13px;color:var(--green);margin-bottom:10px;">No unknown IDs on the terminal.</div>`;
+    const missing = res.missing.length ? `
+      <div style="font-size:12.5px;color:var(--gold);margin-bottom:8px;">Marked captured here but not on the terminal: ${res.missing.map(m => escapeHtml(m.name) + ' (ID ' + m.id + ')').join(', ')}. Capture them again.</div>` : '';
+    body.innerHTML = `${unknown}${missing}
+      <div style="font-size:12px;color:var(--muted);">${res.known.length} of SchoolDom's people have a capture on the terminal. Checked ${escapeHtml(when)}. Only people with a captured face, palm or finger are listed.</div>`;
+    const del = $('#fg-delete-ids-btn');
+    if (del) del.addEventListener('click', deleteFgStrays);
+    return res;
+  } catch (err) { handleApiError(err); return null; }
+}
+
+$('#fg-scan-btn').addEventListener('click', async () => {
+  if (!fgSelectedId) return;
+  const before = (await loadFgTermUsers())?.scanned_at || null;
+  try {
+    await API.post(`${FG_API}${fgSelectedId}/scan-users/`, {});
+  } catch (err) { return handleApiError(err); }
+  $('#fg-scan-btn').disabled = true;
+  $('#fg-scan-btn').textContent = 'Waiting for the terminal...';
+  let tries = 0;
+  fgScanTimer = setInterval(async () => {
+    tries += 1;
+    const res = await loadFgTermUsers();
+    if (res && res.scanned_at && res.scanned_at !== before) { stopFgScanWait(); showToast('Terminal list updated.'); }
+    else if (tries >= 20) { stopFgScanWait(); showToast('The terminal did not answer. It may be offline, or have no captured users.', true); }
+  }, 3000);
+});
+
+async function deleteFgStrays() {
+  const ids = $all('.fg-stray:checked').map(c => Number(c.value));
+  if (!ids.length) return showToast('Tick at least one ID.', true);
+  if (!confirm(`Delete ${ids.length} ID(s) from the terminal? Their captured faces, palms and fingers are removed.`)) return;
+  try {
+    showToast((await API.post(`${FG_API}${fgSelectedId}/delete-ids/`, { ids })).message);
+    loadFgTermUsers();
   } catch (err) { handleApiError(err); }
 }

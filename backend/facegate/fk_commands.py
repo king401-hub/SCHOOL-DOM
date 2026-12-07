@@ -103,6 +103,70 @@ def queue_clean_slate(device, device_number):
     return queue_user_delete(device, device_number)
 
 
+def queue_user_scan(device):
+    """Ask the terminal which user IDs it holds. None if a scan is already
+    waiting or the device is not FK."""
+    if not _is_fk(device):
+        return None
+    if device.commands.filter(cmd_code=FaceGateCommand.GET_USER_ID_LIST, status__in=OPEN_STATUSES).exists():
+        return None
+    return FaceGateCommand.objects.create(device=device, cmd_code=FaceGateCommand.GET_USER_ID_LIST, params={})
+
+
+def parse_blocks(raw):
+    """Split a framed body (uint32 LE length + block, repeated) into its blocks."""
+    import struct
+
+    blocks, offset = [], 0
+    while offset + 4 <= len(raw):
+        (length,) = struct.unpack_from('<I', raw, offset)
+        if length == 0 or offset + 4 + length > len(raw):
+            break
+        blocks.append(raw[offset + 4:offset + 4 + length])
+        offset += 4 + length
+    return blocks
+
+
+def parse_user_id_list(raw):
+    """GET_USER_ID_LIST result -> sorted user IDs, or None if it isn't one.
+    Block 0 is JSON {user_id_count, one_user_id_size, user_id_array: "BIN_1"};
+    block 1 holds one fixed-size entry per user, the ID first (uint32 LE)."""
+    import json
+
+    blocks = parse_blocks(raw)
+    if not blocks:
+        return None
+    try:
+        meta = json.loads(blocks[0].rstrip(b'\x00 \r\n\t').decode('utf-8', errors='replace'))
+    except ValueError:
+        return None
+    if not isinstance(meta, dict) or 'user_id_count' not in meta:
+        return None
+    try:
+        size = int(meta.get('one_user_id_size') or 8)
+        count = int(meta.get('user_id_count') or 0)
+    except (TypeError, ValueError):
+        return None
+    entries = blocks[1] if len(blocks) > 1 else b''
+    if size < 4:
+        return None
+    ids = {int.from_bytes(entries[i:i + 4], 'little') for i in range(0, len(entries) - size + 1, size)}
+    if len(ids) != count:
+        logger.warning('GET_USER_ID_LIST said %s users but %s were readable', count, len(ids))
+    return sorted(ids)
+
+
+def store_user_scan(device, raw):
+    ids = parse_user_id_list(raw)
+    if ids is None:
+        logger.warning('FK device %s: unreadable GET_USER_ID_LIST result', device.device_id)
+        return None
+    FaceGateDevice.objects.filter(pk=device.pk).update(
+        terminal_user_ids=ids, terminal_users_at=timezone.now(), updated_at=timezone.now(),
+    )
+    return ids
+
+
 def queue_set_time(device, force=False):
     """Queue a clock sync. Without `force`, at most one per
     CLOCK_SYNC_MIN_INTERVAL (the automatic skew fix calls this every poll)."""

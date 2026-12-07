@@ -5,6 +5,9 @@
     manage.py facegate list     --device <dev_id>
     manage.py facegate push     --device <dev_id>   (send names still waiting / failed)
     manage.py facegate synctime --device <dev_id>
+    manage.py facegate scan     --device <dev_id>   (ask the terminal which IDs it holds)
+    manage.py facegate users    --device <dev_id>   (show the last answer, unknown IDs first)
+    manage.py facegate deleteid --device <dev_id> --id N [N ...]
     manage.py facegate schools
     manage.py facegate classes  --school <schema_name>
 
@@ -50,6 +53,16 @@ class Command(BaseCommand):
 
         push = sub.add_parser("push", help="Queue names that never reached the terminal (FK only).")
         push.add_argument("--device", required=True)
+
+        scan = sub.add_parser("scan", help="Ask the terminal which user IDs it holds (FK only).")
+        scan.add_argument("--device", required=True)
+
+        users = sub.add_parser("users", help="Show the IDs the terminal reported at the last scan.")
+        users.add_argument("--device", required=True)
+
+        dele = sub.add_parser("deleteid", help="Delete IDs from the terminal (FK only).")
+        dele.add_argument("--device", required=True)
+        dele.add_argument("--id", dest="ids", nargs="+", type=int, required=True)
 
         sync = sub.add_parser("synctime", help="Set the terminal's clock from the server (FK only).")
         sync.add_argument("--device", required=True)
@@ -138,6 +151,37 @@ class Command(BaseCommand):
                 command = fk_commands.queue_user_push(enrollment)
             queued += 1 if command else 0
         self.stdout.write(self.style.SUCCESS(f"{queued} name(s) queued; the terminal takes them on its next polls."))
+
+    def _scan(self, options):
+        device = self._device(options["device"])
+        queued = fk_commands.queue_user_scan(device)
+        self.stdout.write(self.style.SUCCESS(
+            "Asked the terminal for its user list; run `facegate users` in a few seconds." if queued
+            else "A check is already waiting."
+        ))
+
+    def _users(self, options):
+        device = self._device(options["device"])
+        if device.terminal_users_at is None:
+            raise CommandError("No answer yet. Run `facegate scan` first.")
+        held = set(device.terminal_user_ids or [])
+        ours = {e.device_employee_number: e for e in device.enrollments.select_related("user")}
+        self.stdout.write(f"Terminal reported {len(held)} user(s) at {device.terminal_users_at:%Y-%m-%d %H:%M:%S}")
+        for n in sorted(held):
+            if n in ours:
+                self.stdout.write(f"{n:>6}  ours     {ours[n].user.get_full_name() or ours[n].user.email}")
+        for n in sorted(held):
+            if n not in ours:
+                self.stdout.write(self.style.WARNING(f"{n:>6}  UNKNOWN  not enrolled in SchoolDom (can cause duplicate-face errors)"))
+
+    def _deleteid(self, options):
+        device = self._device(options["device"])
+        mine = set(device.enrollments.filter(device_employee_number__in=options["ids"]).values_list("device_employee_number", flat=True))
+        if mine:
+            raise CommandError(f"ID {sorted(mine)} belongs to someone enrolled in SchoolDom; remove them in the panel instead.")
+        for number in sorted(set(options["ids"])):
+            fk_commands.queue_user_delete(device, number)
+        self.stdout.write(self.style.SUCCESS(f"Delete queued for {sorted(set(options['ids']))}."))
 
     def _synctime(self, options):
         device = self._device(options["device"])

@@ -65,6 +65,7 @@ def _device_row(device, now, counts=None, pending_commands=0):
         'is_active': device.is_active,
         'is_online': _is_online(device, now),
         'last_seen_at': device.last_seen_at,
+        'terminal_users_at': device.terminal_users_at,
         'clock_skew_seconds': device.clock_skew_seconds,
         'clock_reported_at': device.clock_reported_at,
         'school_time': now.astimezone(_school_tzinfo(device.tenant)).strftime('%Y-%m-%d %H:%M:%S'),
@@ -702,3 +703,108 @@ def fleet_cancel_pending(request, device_pk):
     if in_flight:
         message += f' {in_flight} already being delivered - remove them after they arrive.'
     return Response({'success': True, 'cancelled': cancelled, 'in_flight': in_flight, 'message': message})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def fleet_scan_users(request, device_pk):
+    """Ask the terminal which user IDs it holds; the answer arrives with its
+    next poll and shows up in fleet_terminal_users."""
+    forbidden = _require_superadmin(request.user)
+    if forbidden:
+        return forbidden
+    device = _get_device(device_pk)
+    if device is None:
+        return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
+    if device.protocol != FaceGateDevice.PROTOCOL_FK:
+        return _bad('Checking users is only available on FK terminals.')
+    queued = fk_commands.queue_user_scan(device)
+    return Response({
+        'success': True,
+        'message': 'Asking the terminal for its user list - it answers within a few seconds.' if queued
+        else 'A check is already waiting for this terminal.',
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def fleet_terminal_users(request, device_pk):
+    """What the terminal said it holds, set against who SchoolDom enrolled.
+    The terminal only lists people with a captured biometric. "Unknown" IDs
+    are held by the terminal but not by SchoolDom - typically leftovers from
+    people removed by hand or enrolled before, and the usual reason a new
+    capture is refused as a duplicate face. "Missing" are people SchoolDom
+    marks captured whose ID the terminal no longer holds."""
+    forbidden = _require_superadmin(request.user)
+    if forbidden:
+        return forbidden
+    device = _get_device(device_pk)
+    if device is None:
+        return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
+    if device.terminal_users_at is None:
+        return Response({'success': True, 'scanned_at': None, 'unknown': [], 'known': [], 'missing': []})
+
+    held = set(device.terminal_user_ids or [])
+    enrollments = {
+        e.device_employee_number: e for e in device.enrollments.select_related('user')
+    }
+    known = [
+        {'id': n, 'name': enrollments[n].user.get_full_name() or enrollments[n].user.email}
+        for n in sorted(held) if n in enrollments
+    ]
+    unknown = [{'id': n} for n in sorted(held) if n not in enrollments]
+    missing = [
+        {'id': n, 'name': e.user.get_full_name() or e.user.email}
+        for n, e in sorted(enrollments.items())
+        if e.status == FaceGateEnrollment.STATUS_SYNCED and n not in held
+    ]
+    return Response({
+        'success': True, 'scanned_at': device.terminal_users_at,
+        'unknown': unknown, 'known': known, 'missing': missing,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def fleet_delete_ids(request, device_pk):
+    """Delete IDs from the terminal that SchoolDom does not know. An ID held
+    by an enrolled person is refused - remove them with Remove selected."""
+    forbidden = _require_superadmin(request.user)
+    if forbidden:
+        return forbidden
+    device = _get_device(device_pk)
+    if device is None:
+        return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
+    if device.protocol != FaceGateDevice.PROTOCOL_FK:
+        return _bad('Deleting IDs is only available on FK terminals.')
+    raw = request.data.get('ids') or []
+    if not isinstance(raw, list) or not raw:
+        return _bad('Pick at least one ID.')
+    ids = []
+    for value in raw[:MAX_BATCH]:
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError):
+            return _bad(f'"{value}" is not a valid ID.')
+        if number <= 0 or number > 4_294_967_295:
+            return _bad(f'"{value}" is not a valid ID.')
+        ids.append(number)
+    held_by_people = set(device.enrollments.filter(device_employee_number__in=ids).values_list('device_employee_number', flat=True))
+    if held_by_people:
+        return _bad(
+            'ID ' + ', '.join(str(n) for n in sorted(held_by_people))
+            + ' belongs to someone enrolled in SchoolDom. Remove them with Remove selected instead.'
+        )
+    open_deletes = {
+        (c.params or {}).get('user_id')
+        for c in device.commands.filter(cmd_code=FaceGateCommand.DELETE_USER, status__in=fk_commands.OPEN_STATUSES)
+    }
+    queued = 0
+    for number in sorted(set(ids)):
+        if str(number) not in open_deletes:
+            fk_commands.queue_user_delete(device, number)
+            queued += 1
+    # Take them off the remembered list now; a fresh check confirms.
+    remaining = [n for n in (device.terminal_user_ids or []) if n not in set(ids)]
+    FaceGateDevice.objects.filter(pk=device.pk).update(terminal_user_ids=remaining)
+    return Response({'success': True, 'queued': queued, 'message': f'{queued} ID(s) will be deleted from the terminal.'})

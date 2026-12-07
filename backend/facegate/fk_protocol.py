@@ -219,14 +219,22 @@ def _handle_cmd_result(device, request, trans_id):
     than one block arrive in pieces (blk_no 1..n, then 0); we never ask for
     anything that large, so a non-final piece is simply acknowledged."""
     blk_no = _header(request, "blk_no")
+    fragment_key = f"fk_frag:{device.pk}:{trans_id}"
     if blk_no not in ("", "0"):
+        # A long result (a big user list) arrives in pieces, then a final
+        # blk_no 0. Keep the pieces until it does.
+        cache.set(fragment_key, (cache.get(fragment_key) or b"") + request.body, 600)
         return
+    body = (cache.get(fragment_key) or b"") + request.body
+    cache.delete(fragment_key)
     return_code = _header(request, "cmd_return_code")
     if not return_code:
         # nginx not yet forwarding X-FK-Cmd-Return-Code (fk-device-setup.md).
         logger.warning("FK device %s: send_cmd_result without cmd_return_code; assuming OK", device.device_id)
         return_code = "OK"
-    fk_commands.apply_result(device, trans_id, return_code)
+    command = fk_commands.apply_result(device, trans_id, return_code)
+    if command is not None and command.cmd_code == "GET_USER_ID_LIST" and return_code.upper() == "OK":
+        fk_commands.store_user_scan(device, body)
 
 
 # Port 8001 is reachable from the internet and the serial number is the only
