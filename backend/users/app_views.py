@@ -6196,12 +6196,26 @@ def parent_detail(request, parent_id):
         return Response({"success": True, "message": f"{label} deleted from parent directory."})
 
     user_update_fields = []
-    for field in ("first_name", "middle_name", "last_name", "phone"):
+    for field in ("first_name", "middle_name", "last_name"):
         if field in request.data:
             next_value = str(request.data.get(field) or "").strip()
             if getattr(parent_user, field) != next_value:
                 setattr(parent_user, field, next_value)
                 user_update_fields.append(field)
+
+    if "phone" in request.data:
+        next_phone = str(request.data.get("phone") or "").strip()
+        if next_phone:
+            try:
+                User.phone_regex(next_phone)
+            except DjangoValidationError as exc:
+                return Response(
+                    {"success": False, "message": " ".join(exc.messages)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if parent_user.phone != next_phone:
+            parent_user.phone = next_phone
+            user_update_fields.append("phone")
 
     if "email" in request.data:
         next_email = str(request.data.get("email") or "").strip().lower()
@@ -6968,12 +6982,26 @@ def student_detail(request, student_id):
             student_user.gender = normalized_gender
             user_update_fields.append("gender")
 
-    for field in ("first_name", "middle_name", "last_name", "phone"):
+    for field in ("first_name", "middle_name", "last_name"):
         if field in request.data:
             new_value = str(request.data.get(field) or "").strip()
             if getattr(student_user, field) != new_value:
                 setattr(student_user, field, new_value)
                 user_update_fields.append(field)
+
+    if "phone" in request.data:
+        new_phone = str(request.data.get("phone") or "").strip()
+        if new_phone:
+            try:
+                User.phone_regex(new_phone)
+            except DjangoValidationError as exc:
+                return Response(
+                    {"success": False, "message": " ".join(exc.messages)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if student_user.phone != new_phone:
+            student_user.phone = new_phone
+            user_update_fields.append("phone")
 
     if "is_active" in request.data:
         new_active = _to_bool(request.data.get("is_active"), default=student_user.is_active)
