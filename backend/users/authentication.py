@@ -18,10 +18,20 @@ session would otherwise keep working, scoped to a *different* branch than
 the one their screen still claims to be showing.
 """
 from rest_framework_simplejwt.authentication import JWTAuthentication
-from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.exceptions import AuthenticationFailed, InvalidToken
+
+# Shown instead of SimpleJWT's "Given token not valid for any token type".
+# The response keeps code "token_not_valid", which clients check.
+SESSION_TIMED_OUT = "Your session has timed out. Please log in again."
 
 
 class BranchAwareJWTAuthentication(JWTAuthentication):
+    def get_validated_token(self, raw_token):
+        try:
+            return super().get_validated_token(raw_token)
+        except InvalidToken:
+            raise InvalidToken(SESSION_TIMED_OUT)
+
     def get_user(self, validated_token):
         user = super().get_user(validated_token)
 

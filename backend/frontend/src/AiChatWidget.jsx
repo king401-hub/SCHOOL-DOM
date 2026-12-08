@@ -429,7 +429,7 @@ export default function AiChatWidget({ session, onSignOut }) {
         // AiAssistantScreen.jsx's sendTurn. No retry can ever succeed here,
         // so treat it as the admin's session being over rather than
         // leaving a raw backend error on screen.
-        const error = new Error("Your session has expired. Please sign in again.");
+        const error = new Error("Your session has timed out. Please log in again.");
         error.authExpired = true;
         throw error;
       }

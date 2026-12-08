@@ -1802,6 +1802,8 @@ def refresh_token(request):
     """
     Refresh access token
     """
+    from .authentication import SESSION_TIMED_OUT
+
     refresh_token = request.data.get('refresh')
     
     if not refresh_token:
@@ -1851,5 +1853,5 @@ def refresh_token(request):
         logger.warning(f"Token refresh failed: {str(e)}")
         return Response({
             'success': False,
-            'message': 'Invalid or expired refresh token'
+            'message': SESSION_TIMED_OUT
         }, status=status.HTTP_401_UNAUTHORIZED)

@@ -254,7 +254,7 @@ export default function AiAssistantScreen({ session, data, loading, error: dashb
         // in App.jsx) - rather than leaving a raw backend error ("Given
         // token not valid for any token type") on screen with a Retry
         // button that can only ever fail the same way again.
-        const error = new Error("Your session has expired. Please sign in again.");
+        const error = new Error("Your session has timed out. Please log in again.");
         error.authExpired = true;
         throw error;
       }

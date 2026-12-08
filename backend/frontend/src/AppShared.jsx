@@ -289,7 +289,7 @@ export function readStoredTheme() {
 
 export async function refreshAccessToken(session) {
   if (!session?.refresh) {
-    const message = "Session expired. Please sign in again.";
+    const message = "Your session has timed out. Please log in again.";
     forceSignOutExpired(message);
     const error = new Error(message);
     error.status = 401;
@@ -311,7 +311,7 @@ export async function refreshAccessToken(session) {
 
   const data = await response.json().catch(() => null);
   if (!response?.ok || !data?.access) {
-    const message = data?.message || "Session expired. Please sign in again.";
+    const message = data?.message || "Your session has timed out. Please log in again.";
     forceSignOutExpired(message);
     const error = new Error(message);
     error.status = response?.status || 401;
@@ -428,7 +428,7 @@ export async function requestJson(session, method, endpoint, payload = null, opt
     if (session?.access) {
       headers.Authorization = `Bearer ${session.access}`;
     } else {
-      const message = "Session expired. Please sign in again.";
+      const message = "Your session has timed out. Please log in again.";
       forceSignOutExpired(message);
       const error = new Error(message);
       error.status = 401;
@@ -486,7 +486,7 @@ export async function requestJson(session, method, endpoint, payload = null, opt
     }
 
     if (response?.status === 401) {
-      const message = "Your session has expired. Please sign in again.";
+      const message = "Your session has timed out. Please log in again.";
       forceSignOutExpired(message);
       const error = new Error(message);
       error.status = 401;

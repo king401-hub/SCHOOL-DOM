@@ -38,3 +38,11 @@ class DeviceTokenAuthentication(BaseAuthentication):
             raise AuthenticationFailed("This terminal has been suspended or revoked.")
 
         return (device.scanner_user, device)
+
+    def authenticate_header(self, request):
+        # DRF asks only the FIRST authenticator for this, and answers 403
+        # instead of 401 without it. Clients renew or end a login only on 401,
+        # so give it for login tokens; device and anonymous calls are unchanged.
+        if request.headers.get("Authorization", "").startswith("Bearer ") and not request.headers.get("X-Device-Token"):
+            return 'Bearer realm="api"'
+        return None
