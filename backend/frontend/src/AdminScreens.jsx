@@ -6015,7 +6015,7 @@ function AdminExamResultsScreen({ data = {}, loading, error, onRetry, onUpload, 
                 <option value="all">All exams</option>
                 {exams.map((exam) => (
                   <option key={exam.id || exam.exam_id} value={exam.id || exam.exam_id}>
-                    {exam.title || exam.name || `Exam ${exam.id || exam.exam_id}`}
+                    {exam.title || exam.name || `Exam ${exam.id || exam.exam_id}`} - {exam.class_name || "All classes"}
                   </option>
                 ))}
               </select>
@@ -6024,11 +6024,39 @@ function AdminExamResultsScreen({ data = {}, loading, error, onRetry, onUpload, 
           {publishAllError ? <p className="form-feedback error">{publishAllError}</p> : null}
           {publishAllFeedback ? <p className="form-feedback success">{publishAllFeedback}</p> : null}
           {publishAllPreview ? (
-            <p className="field-note">
-              {publishAllPreview.total_unpublished} unpublished result{publishAllPreview.total_unpublished === 1 ? "" : "s"} found
-              {publishAllExamId === "all" ? " across all exams" : " for this exam"}, {publishAllPreview.ready_to_publish} ready
-              to publish now{publishAllPreview.needs_theory_grading ? `, ${publishAllPreview.needs_theory_grading} held back pending theory grading` : ""}.
-            </p>
+            <>
+              <p className="field-note">
+                {publishAllPreview.total_unpublished} unpublished result{publishAllPreview.total_unpublished === 1 ? "" : "s"} found
+                {publishAllExamId === "all" ? " across all exams" : " for this exam"}, {publishAllPreview.ready_to_publish} ready
+                to publish now{publishAllPreview.needs_theory_grading ? `, ${publishAllPreview.needs_theory_grading} held back pending theory grading` : ""}.
+              </p>
+              {publishAllPreview.breakdown && publishAllPreview.breakdown.length ? (
+                <div style={{ maxHeight: 260, overflowY: "auto", marginTop: 8 }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Exam</th>
+                        <th>Class</th>
+                        <th>Unpublished</th>
+                        <th>Ready</th>
+                        <th>Needs grading</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {publishAllPreview.breakdown.map((row) => (
+                        <tr key={row.exam_id}>
+                          <td>{row.exam_title}</td>
+                          <td>{row.class_name}</td>
+                          <td>{row.total_unpublished}</td>
+                          <td>{row.ready_to_publish}</td>
+                          <td>{row.needs_theory_grading || ""}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </>
           ) : null}
           <div className="panel-form-actions">
             <button type="button" className="btn-secondary" onClick={loadPublishAllPreview} disabled={publishAllBusy}>

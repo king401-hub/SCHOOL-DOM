@@ -1437,6 +1437,11 @@ class PublishAllResultsTests(TestCase):
         self.assertEqual(response.data["ready_to_publish"], 1)
         self.assertEqual(response.data["needs_theory_grading"], 1)
 
+        breakdown = {row["exam_title"]: row for row in response.data["breakdown"]}
+        self.assertEqual(breakdown["Exam A"]["class_name"], "JSS 1")
+        self.assertEqual(breakdown["Exam A"]["ready_to_publish"], 1)
+        self.assertEqual(breakdown["Exam B"]["needs_theory_grading"], 1)
+
     def test_publish_all_releases_ready_attempts_and_skips_ungraded_theory(self):
         response = self.client.post("/api/exams/attempt/publish-all/")
         self.assertEqual(response.status_code, 200)

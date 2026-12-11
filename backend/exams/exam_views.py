@@ -2256,7 +2256,7 @@ def publish_all_preview(request):
     results would actually be released versus held back for ungraded
     theory - without publishing anything. exam_id narrows to one exam;
     omitted, it's every exam the caller can see."""
-    from django.db.models import Exists, OuterRef
+    from django.db.models import Case, Count, Exists, IntegerField, OuterRef, When
 
     role = getattr(request.user, "role", "")
     if role not in THEORY_GRADING_ROLES:
@@ -2272,11 +2272,37 @@ def publish_all_preview(request):
     qs = _publishable_attempts_qs(request.user, exam_id).annotate(needs_grading=Exists(pending_answers))
     total = qs.count()
     needs_grading = qs.filter(needs_grading=True).count()
+
+    # A bare count hides which classes/exams it actually covers - an admin about to
+    # fire an irreversible bulk publish needs to see what they're releasing, not just
+    # trust a number. Grouped so the same exam title shared across multiple classes
+    # (a common setup here) shows up as separate, identifiable rows.
+    breakdown_rows = (
+        qs.values("exam_id", "exam__title", "exam__class_group__name")
+        .annotate(
+            row_total=Count("id"),
+            row_needs_grading=Count(Case(When(needs_grading=True, then=1), output_field=IntegerField())),
+        )
+        .order_by("exam__class_group__name", "exam__title")
+    )
+    breakdown = [
+        {
+            "exam_id": row["exam_id"],
+            "exam_title": row["exam__title"],
+            "class_name": row["exam__class_group__name"] or "All classes",
+            "total_unpublished": row["row_total"],
+            "ready_to_publish": row["row_total"] - row["row_needs_grading"],
+            "needs_theory_grading": row["row_needs_grading"],
+        }
+        for row in breakdown_rows
+    ]
+
     return Response({
         "success": True,
         "total_unpublished": total,
         "ready_to_publish": total - needs_grading,
         "needs_theory_grading": needs_grading,
+        "breakdown": breakdown,
     })
 
 
