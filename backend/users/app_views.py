@@ -3025,15 +3025,18 @@ def message_groups(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    name = str(request.data.get("name", "")).strip()
-    if not name:
-        return Response({"success": False, "message": "A group name is required."}, status=status.HTTP_400_BAD_REQUEST)
-
     description = str(request.data.get("description", "")).strip()
     school_class = None
     school_class_id = request.data.get("school_class_id") or request.data.get("class_id")
     if school_class_id:
         school_class = get_object_or_404(_scope_to_user_tenant(Class.objects.all(), user), id=school_class_id)
+
+    name = str(request.data.get("name", "")).strip()
+    if not name:
+        if school_class:
+            name = _class_label(school_class)
+        else:
+            return Response({"success": False, "message": "A group name is required."}, status=status.HTTP_400_BAD_REQUEST)
 
     student_profile_ids = request.data.get("student_profile_ids") or request.data.get("student_ids") or []
     member_users = [
@@ -5764,11 +5767,10 @@ def teacher_dashboard(request):
     )
     submitted_attempts_qs = (
         attempts_qs.filter(is_submitted=True)
-        .prefetch_related("answers__question")
         .annotate(needs_theory_grading=Exists(pending_theory_answers))
         .order_by("-end_time")
     )
-    submitted_attempts = list(submitted_attempts_qs[:500])
+    submitted_attempts = list(submitted_attempts_qs[:5000])
     average_percentage = submitted_attempts_qs.aggregate(value=Avg("percentage")).get("value") or 0
     announcements = _visible_announcements_for_user(user, now=now)
     # Pre-fetch grade scale once to avoid N+1 in the cbt_results loop below
@@ -5876,16 +5878,6 @@ def teacher_dashboard(request):
                     "is_offline": attempt.is_offline,
                     "sync_status": attempt.sync_status,
                     "needs_theory_grading": attempt.needs_theory_grading,
-                    "answer_summary": [
-                        {
-                            "question": answer.question.text,
-                            "selected_answer": answer.selected_options,
-                            "correct_answer": answer.question.correct_answer,
-                            "is_correct": answer.is_correct,
-                            "score": answer.score,
-                        }
-                        for answer in attempt.answers.all()
-                    ],
                 }
                 for attempt in submitted_attempts
             ],
@@ -10146,11 +10138,16 @@ def exams_snapshot(request):
     )
     submitted_attempts_qs = (
         attempts.filter(is_submitted=True)
-        .prefetch_related("answers__question")
         .annotate(needs_theory_grading=Exists(pending_theory_answers))
         .order_by("-end_time")
     )
-    submitted_attempts = list(submitted_attempts_qs[:500])
+    # Admins/teachers filter and search this list client-side by exam/class/subject,
+    # so a school whose total submitted attempts exceed this cap would otherwise see
+    # an exam's results silently vanish from the web the moment enough newer
+    # submissions (from any OTHER exam) pushed it past the cutoff - the exam is still
+    # fully synced, just invisible, which looks identical to a real data-loss bug.
+    # 5000 is a sanity ceiling against a runaway dataset, not a normal operating limit.
+    submitted_attempts = list(submitted_attempts_qs[:5000])
     auto_submitted_attempts_qs = monitor_attempts.filter(auto_submitted=True, is_submitted=True).order_by("-end_time")
     auto_submitted_attempts = list(auto_submitted_attempts_qs[:50])
     average_percentage = submitted_attempts_qs.aggregate(value=Avg("percentage")).get("value") or 0
@@ -10282,16 +10279,6 @@ def exams_snapshot(request):
                     "is_offline": attempt.is_offline,
                     "sync_status": attempt.sync_status,
                     "needs_theory_grading": attempt.needs_theory_grading,
-                    "answer_summary": [
-                        {
-                            "question": answer.question.text,
-                            "selected_answer": answer.selected_options,
-                            "correct_answer": answer.question.correct_answer,
-                            "is_correct": answer.is_correct,
-                            "score": answer.score,
-                        }
-                        for answer in attempt.answers.all()
-                    ],
                 }
                 for attempt in submitted_attempts
             ],
