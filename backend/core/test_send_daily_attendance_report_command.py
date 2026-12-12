@@ -2,7 +2,7 @@ from io import StringIO
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from academic.models import AttendanceRecord
@@ -22,6 +22,7 @@ class SendDailyAttendanceReportCommandTests(TestCase):
         with self.assertRaises(CommandError):
             call_command("send_daily_attendance_report", "--date", "not-a-date", stdout=StringIO())
 
+    @override_settings(DAILY_ATTENDANCE_REPORT_CHANNEL="whatsapp")
     def test_show_message_prints_the_full_whatsapp_text(self):
         school = SchoolTenant.objects.create(name="Command Test School", schema_name="command_test_school", is_active=True)
         student = User.objects.create_user(

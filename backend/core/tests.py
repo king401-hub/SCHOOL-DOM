@@ -216,6 +216,7 @@ class ComplianceReminderTaskTests(TestCase):
         self.assertFalse(Notification.objects.filter(tenant=school).exists())
 
 
+@override_settings(DAILY_ATTENDANCE_REPORT_CHANNEL="whatsapp")
 class DailyAttendanceReportTests(TestCase):
     """The daily WhatsApp attendance report: present/absent/late counts for
     students and staff, folding anyone excused/half-day/never-marked into
@@ -414,3 +415,36 @@ class DailyAttendanceReportTests(TestCase):
         other_section = message.split("Other staff:")[1]
         self.assertNotIn("Role Dual", other_section)
         self.assertIn("ST1 Staff: Present", other_section)
+
+
+class DailyAttendanceReportSmsTests(TestCase):
+    """Default channel is SMS: one short counts text per admin via KudiSMS."""
+
+    def setUp(self):
+        self.school = SchoolTenant.objects.create(name="Roll Call School", schema_name="roll_call_sms", is_active=True)
+        self.admin = User.objects.create_user(
+            email="admin@rollcallsms.edu", password="AdminPass123", role="school_admin",
+            tenant=self.school, is_active=True, is_verified=True, phone="+2348012345678",
+        )
+        student = User.objects.create_user(
+            email="s@rollcallsms.edu", password="x", role="student", tenant=self.school, is_active=True, is_verified=True,
+        )
+        AttendanceRecord.objects.create(student=student, date=timezone.localdate(), status="present")
+
+    @patch("finance.services.send_whatsapp_message")
+    @patch("finance.services.send_kudisms")
+    def test_sends_one_short_sms_not_whatsapp(self, mock_sms, mock_wa):
+        mock_sms.return_value = {"status": "success", "error_code": "000"}
+        results = send_daily_attendance_report()
+        mock_wa.assert_not_called()
+        phone, text = mock_sms.call_args.args
+        self.assertEqual(phone, "+2348012345678")
+        self.assertLessEqual(len(text), 160)
+        self.assertIn("Students P1 A0 L0 of 1", text)
+        self.assertEqual(results["roll_call_sms"]["rows"][0]["outcome"], "sent")
+
+    @patch("finance.services.send_kudisms")
+    def test_provider_rejection_is_reported(self, mock_sms):
+        mock_sms.return_value = {"status": "success", "error_code": "106", "msg": "sender ID does not exist"}
+        row = send_daily_attendance_report()["roll_call_sms"]["rows"][0]
+        self.assertTrue(row["outcome"].startswith("failed"))

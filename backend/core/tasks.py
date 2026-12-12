@@ -137,7 +137,8 @@ ATTENDANCE_REPORT_ADMIN_ROLES = ("school_admin", "principal")
 
 
 def send_daily_attendance_report(*, school_code="", today=None, dry_run=False, override_phone=""):
-    """Send each school's admin(s) a WhatsApp summary of today's student and
+    """Send each school's admin(s) an SMS (settings.DAILY_ATTENDANCE_REPORT_CHANNEL,
+    "whatsapp" to go back) summary of today's student and
     staff attendance - present/absent/late counts, plus a clock-in/clock-out
     line for every teacher (the only population with real scan timestamps -
     see the module docstring in attendance_analytics/services.py) and a
@@ -168,7 +169,7 @@ def send_daily_attendance_report(*, school_code="", today=None, dry_run=False, o
     from academic.models import AttendanceRecord
     from attendance.models import TeacherAttendance
     from attendance_analytics.services import is_late_arrival
-    from finance.services import send_whatsapp_message
+    from finance.services import _kudisms_accepted, send_kudisms, send_whatsapp_message
     from hr.models import StaffAttendance, StaffProfile
     from rfid_attendance.services import _school_localtime
     from rfid_attendance.views import get_or_create_gate_settings
@@ -177,6 +178,7 @@ def send_daily_attendance_report(*, school_code="", today=None, dry_run=False, o
     from core.models import SchoolTenant
 
     report_date = today or timezone.localdate()
+    channel = str(getattr(django_settings, "DAILY_ATTENDANCE_REPORT_CHANNEL", "sms")).strip().lower()
     override_phone = override_phone.strip()
     schools = SchoolTenant.objects.filter(is_active=True)
     if school_code:
@@ -277,13 +279,32 @@ def send_daily_attendance_report(*, school_code="", today=None, dry_run=False, o
         )
         send_kwargs = {"template": template} if template else {}
 
+        # SMS is one 160-character text (send_kudisms cuts anything longer),
+        # so it carries only the headline counts; the per-teacher clock
+        # lines stay WhatsApp-only.
+        sms_text = (
+            f"{school.name[:28]} {report_date.strftime('%d %b')}: "
+            f"Students P{students_present} A{students_absent} L{students_late} of {total_students}. "
+            f"Staff P{staff_present} A{staff_absent} L{staff_late} of {total_staff}."
+        )
+
+        def deliver(phone):
+            if channel == "whatsapp":
+                return send_whatsapp_message(phone, message, **send_kwargs)
+            try:
+                result = send_kudisms(phone, sms_text)
+            except Exception as exc:  # a provider hiccup must not stop the other admins' rows
+                return {"status": "error", "reason": str(exc)}
+            accepted, reason = _kudisms_accepted(result)
+            return {"status": "success"} if accepted else {"status": "error", "reason": reason}
+
         rows = []
         if override_phone:
             if dry_run:
                 rows.append({"admin": None, "outcome": "dry_run", "phone": override_phone})
             else:
                 try:
-                    send_result = send_whatsapp_message(override_phone, message, **send_kwargs)
+                    send_result = deliver(override_phone)
                 except RuntimeError as exc:
                     rows.append({"admin": None, "outcome": f"failed: {exc}", "phone": override_phone})
                 else:
@@ -301,7 +322,7 @@ def send_daily_attendance_report(*, school_code="", today=None, dry_run=False, o
                     rows.append({"admin": admin, "outcome": "dry_run", "phone": phone})
                     continue
                 try:
-                    send_result = send_whatsapp_message(phone, message, **send_kwargs)
+                    send_result = deliver(phone)
                 except RuntimeError as exc:
                     rows.append({"admin": admin, "outcome": f"failed: {exc}", "phone": phone})
                     continue
@@ -311,7 +332,7 @@ def send_daily_attendance_report(*, school_code="", today=None, dry_run=False, o
                     rows.append({"admin": admin, "outcome": f"failed: {send_result.get('reason', 'unknown error')}", "phone": phone})
 
         results[school.schema_name] = {
-            "message": message,
+            "message": message if channel == "whatsapp" else sms_text,
             "students": {"total": total_students, "present": students_present, "absent": students_absent, "late": students_late},
             "staff": {"total": total_staff, "present": staff_present, "absent": staff_absent, "late": staff_late},
             "rows": rows,

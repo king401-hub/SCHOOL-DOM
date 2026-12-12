@@ -713,6 +713,9 @@ BAHASHA_MENU_TEMPLATE_SCHOOL_PARAM = os.getenv('BAHASHA_MENU_TEMPLATE_SCHOOL_PAR
 # report text, so the report's own formatting can keep changing without ever
 # needing re-approval from Meta. Blank = send as plain free-form text instead
 # (only reaches an admin whose window is currently open).
+# How the daily attendance report reaches admins: "sms" (default; WhatsApp
+# needs an approved template) or "whatsapp".
+DAILY_ATTENDANCE_REPORT_CHANNEL = os.getenv('DAILY_ATTENDANCE_REPORT_CHANNEL', 'sms')
 BAHASHA_DAILY_REPORT_TEMPLATE = os.getenv('BAHASHA_DAILY_REPORT_TEMPLATE', '')
 BAHASHA_DAILY_REPORT_TEMPLATE_LANGUAGE = os.getenv('BAHASHA_DAILY_REPORT_TEMPLATE_LANGUAGE', 'en_US')
 BAHASHA_WEBHOOK_VERIFY_TOKEN = os.getenv('BAHASHA_WEBHOOK_VERIFY_TOKEN', '')
