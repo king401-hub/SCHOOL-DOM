@@ -2899,6 +2899,33 @@ def _collect_message_attachments(request):
     return attachments
 
 
+_MEET_LINK_RE = re.compile(r"^https://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}$", re.IGNORECASE)
+
+
+def _clean_meet_link(raw):
+    """Validates an optional Google Meet room link for a meeting-invite
+    message. Only a genuine meet.google.com room URL (the shape meet.new
+    itself redirects to) is accepted - this becomes the attachment/
+    Notification.action_url every recipient sees a "Join Meeting" button
+    for, so anything looser here would let a sender point that button at
+    an arbitrary site."""
+    raw = str(raw or "").strip()
+    if not raw:
+        return "", ""
+    if not _MEET_LINK_RE.match(raw):
+        return "", "meet_link must be a real https://meet.google.com/xxx-xxxx-xxx link."
+    return raw, ""
+
+
+def _meet_link_attachment(meet_link):
+    """A Meet link packaged as a message attachment dict - round-trips through
+    _message_attachment_payload/_group_message_payload unchanged (they only
+    ever read name/content_type/url), so the frontend gets a normal-looking
+    attachment it can render as a distinct "Join Meeting" action by checking
+    content_type, with no backend payload-shape changes needed."""
+    return {"name": "Join Google Meet", "url": meet_link, "content_type": "meeting/google-meet"}
+
+
 def _group_student_candidates_queryset(user, class_id=None, search=None):
     """Active students in the admin's tenant eligible to be added to a group -
     any student, any class, no Non-K12 restriction (admin-managed groups are
@@ -2989,6 +3016,32 @@ def _group_payload(group, viewer=None, request=None, include_messages=False, mes
         messages_qs = group.messages.select_related("sender").order_by("created_at")[:message_limit]
         payload["messages"] = [_group_message_payload(m, request=request, viewer=viewer) for m in messages_qs]
     return payload
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def message_departments(request):
+    """Distinct staff departments for this tenant - backs the department
+    picker in the meeting-invite/messaging composer. Admin-only, same gate
+    as the "department" send_message target itself."""
+    user = request.user
+    if not _can_manage_school_settings(user):
+        return Response(
+            {"success": False, "message": "Only administrators can view departments."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    if not StaffProfile:
+        return Response({"success": True, "departments": []})
+
+    departments = (
+        StaffProfile.objects.filter(tenant=user.tenant)
+        .exclude(department="")
+        .exclude(employment_status=StaffProfile.EXITED)
+        .values_list("department", flat=True)
+        .distinct()
+        .order_by("department")
+    )
+    return Response({"success": True, "departments": list(departments)})
 
 
 @api_view(["GET", "POST"])
@@ -3146,6 +3199,12 @@ def send_group_message(request, group_id):
     except ValueError as exc:
         return Response({"success": False, "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+    meet_link, link_error = _clean_meet_link(request.data.get("meet_link"))
+    if link_error:
+        return Response({"success": False, "message": link_error}, status=status.HTTP_400_BAD_REQUEST)
+    if meet_link:
+        attachments.append(_meet_link_attachment(meet_link))
+
     if not body and not attachments:
         return Response(
             {"success": False, "message": "Message body or attachment is required."},
@@ -3159,21 +3218,27 @@ def send_group_message(request, group_id):
     MessageGroupMembership.objects.filter(group=group, user=request.user).update(last_read_at=timezone.now())
 
     if Notification:
+        notification_title = (
+            f"Meeting invite in {group.name}" if meet_link
+            else f"{'Announcement' if is_announcement else 'New message'} in {group.name}"
+        )
         group_notifications = Notification.objects.bulk_create(
             [
                 Notification(
                     tenant=request.user.tenant,
                     user_id=membership.user_id,
-                    title=f"{'Announcement' if is_announcement else 'New message'} in {group.name}",
+                    title=notification_title,
                     message=body or "Sent an attachment",
-                    notification_type="info",
-                    priority=2,
+                    notification_type="alert" if meet_link else "info",
+                    priority=3 if meet_link else 2,
                     channel="in_app",
                     is_delivered=True,
                     delivered_at=timezone.now(),
-                    event_type="group_message_received",
+                    event_type="meeting_invite" if meet_link else "group_message_received",
                     reference_id=message.id,
                     reference_model="GroupMessage",
+                    action_url=meet_link or None,
+                    action_text="Join Meeting" if meet_link else None,
                     deep_link="/messages",
                 )
                 for membership in group.memberships.exclude(user=request.user)
@@ -14986,6 +15051,10 @@ def send_message(request):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        meet_link, link_error = _clean_meet_link(request.data.get("meet_link"))
+        if link_error:
+            return Response({"success": False, "message": link_error}, status=status.HTTP_400_BAD_REQUEST)
+
         class_obj = get_object_or_404(class_qs, id=class_id)
         student_profiles = (
             StudentProfile.objects.select_related("user")
@@ -14999,7 +15068,10 @@ def send_message(request):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        title = subject or f"Message for {_class_label(class_obj)}"
+        outgoing_attachments = [dict(item) for item in attachments]
+        if meet_link:
+            outgoing_attachments.append(_meet_link_attachment(meet_link))
+        title = subject or (f"Meeting invite: {_class_label(class_obj)}" if meet_link else f"Message for {_class_label(class_obj)}")
         messages = [
             InAppMessage(
                 tenant=request.user.tenant,
@@ -15007,7 +15079,7 @@ def send_message(request):
                 recipient=recipient,
                 subject=title,
                 body=body,
-                attachments=[dict(item) for item in attachments],
+                attachments=[dict(item) for item in outgoing_attachments],
             )
             for recipient in recipients
         ]
@@ -15018,16 +15090,18 @@ def send_message(request):
                     Notification(
                         tenant=request.user.tenant,
                         user=msg.recipient,
-                        title=f"New message from {request.user.get_full_name() or request.user.email}",
+                        title=title if meet_link else f"New message from {request.user.get_full_name() or request.user.email}",
                         message=body,
-                        notification_type="info",
-                        priority=2,
+                        notification_type="alert" if meet_link else "info",
+                        priority=3 if meet_link else 2,
                         channel="in_app",
                         is_delivered=True,
                         delivered_at=timezone.now(),
-                        event_type="message_received",
+                        event_type="meeting_invite" if meet_link else "message_received",
                         reference_id=msg.id,
                         reference_model="InAppMessage",
+                        action_url=meet_link or None,
+                        action_text="Join Meeting" if meet_link else None,
                         deep_link="/messages",
                     )
                     for msg in created_messages
@@ -15038,13 +15112,102 @@ def send_message(request):
         return Response(
             {
                 "success": True,
-                "message": f"Message sent to {len(messages)} student(s) in {_class_label(class_obj)}.",
+                "message": f"{'Meeting invite' if meet_link else 'Message'} sent to {len(messages)} student(s) in {_class_label(class_obj)}.",
                 "message_data": {
                     "class_id": class_obj.id,
                     "class_label": _class_label(class_obj),
                     "recipient_count": len(messages),
                     "subject": title,
-                    "attachments": attachments,
+                    "attachments": outgoing_attachments,
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    if target == "department":
+        if not _can_manage_school_settings(request.user):
+            return Response(
+                {"success": False, "message": "Only administrators can message a department."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not StaffProfile:
+            return Response(
+                {"success": False, "message": "Staff module is not available."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        department = str(request.data.get("department") or "").strip()
+        if not department:
+            return Response({"success": False, "message": "department is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        meet_link, link_error = _clean_meet_link(request.data.get("meet_link"))
+        if link_error:
+            return Response({"success": False, "message": link_error}, status=status.HTTP_400_BAD_REQUEST)
+
+        staff_profiles = (
+            StaffProfile.objects.select_related("user")
+            .filter(tenant=request.user.tenant, department__iexact=department)
+            .exclude(employment_status=StaffProfile.EXITED)
+        )
+        recipients = [
+            sp.user for sp in staff_profiles
+            if sp.user_id and sp.user_id != request.user.id and sp.user.is_active
+        ]
+        if not recipients:
+            return Response(
+                {"success": False, "message": f'No active staff were found in the "{department}" department.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        outgoing_attachments = [dict(item) for item in attachments]
+        if meet_link:
+            outgoing_attachments.append(_meet_link_attachment(meet_link))
+        title = subject or (f"Meeting invite: {department} Department" if meet_link else f"Message for {department} Department")
+        messages = [
+            InAppMessage(
+                tenant=request.user.tenant,
+                sender=request.user,
+                recipient=recipient,
+                subject=title,
+                body=body,
+                attachments=[dict(item) for item in outgoing_attachments],
+            )
+            for recipient in recipients
+        ]
+        created_messages = InAppMessage.objects.bulk_create(messages)
+        if Notification:
+            department_notifications = Notification.objects.bulk_create(
+                [
+                    Notification(
+                        tenant=request.user.tenant,
+                        user=msg.recipient,
+                        title=title if meet_link else f"New message from {request.user.get_full_name() or request.user.email}",
+                        message=body,
+                        notification_type="alert" if meet_link else "info",
+                        priority=3 if meet_link else 2,
+                        channel="in_app",
+                        is_delivered=True,
+                        delivered_at=timezone.now(),
+                        event_type="meeting_invite" if meet_link else "message_received",
+                        reference_id=msg.id,
+                        reference_model="InAppMessage",
+                        action_url=meet_link or None,
+                        action_text="Join Meeting" if meet_link else None,
+                        deep_link="/messages",
+                    )
+                    for msg in created_messages
+                ]
+            )
+            push_for_notifications(department_notifications)
+
+        return Response(
+            {
+                "success": True,
+                "message": f"{'Meeting invite' if meet_link else 'Message'} sent to {len(messages)} staff member(s) in {department}.",
+                "message_data": {
+                    "department": department,
+                    "recipient_count": len(messages),
+                    "subject": title,
+                    "attachments": outgoing_attachments,
                 },
             },
             status=status.HTTP_201_CREATED,

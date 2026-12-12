@@ -1678,6 +1678,162 @@ class TeacherDashboardAPITests(TestCase):
             ).exists()
         )
 
+    def _add_student_to_classroom(self, email="meet.student@teacher-dashboard.edu"):
+        student_user = User.objects.create_user(
+            email=email,
+            password="StudentPass123",
+            first_name="Meet",
+            last_name="Student",
+            role="student",
+            tenant=self.school,
+            is_active=True,
+            is_verified=True,
+        )
+        StudentProfile.objects.create(
+            user=student_user,
+            student_id=f"STD-{email}",
+            admission_number=f"ADM-{email}",
+            admission_date=timezone.now().date(),
+            current_class=self.classroom,
+            guardian_name="Parent",
+            guardian_phone="+15550009999",
+            guardian_relation="Parent",
+        )
+        return student_user
+
+    def test_teacher_can_send_meeting_invite_to_assigned_class(self):
+        student_user = self._add_student_to_classroom()
+
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.post(
+            "/api/app/messages/send/",
+            data={
+                "target": "class",
+                "class_id": self.classroom.id,
+                "body": "Join us for today's lesson.",
+                "meet_link": "https://meet.google.com/abc-defg-hij",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["message_data"]["recipient_count"], 1)
+        message = InAppMessage.objects.get(sender=self.teacher_user, recipient=student_user)
+        self.assertEqual(message.attachments[-1]["url"], "https://meet.google.com/abc-defg-hij")
+        self.assertEqual(message.attachments[-1]["content_type"], "meeting/google-meet")
+        notification = Notification.objects.get(user=student_user, reference_id=message.id)
+        self.assertEqual(notification.action_url, "https://meet.google.com/abc-defg-hij")
+        self.assertEqual(notification.action_text, "Join Meeting")
+        self.assertEqual(notification.notification_type, "alert")
+        self.assertEqual(notification.priority, 3)
+
+    def test_class_meeting_invite_rejects_a_non_meet_link(self):
+        self._add_student_to_classroom()
+
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.post(
+            "/api/app/messages/send/",
+            data={
+                "target": "class",
+                "class_id": self.classroom.id,
+                "body": "Join us for today's lesson.",
+                "meet_link": "https://evil.example.com/not-meet",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(InAppMessage.objects.exists())
+
+    def test_only_admin_can_send_department_meeting_invite(self):
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.post(
+            "/api/app/messages/send/",
+            data={"target": "department", "department": "Mathematics", "body": "Staff meeting"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_sends_meeting_invite_to_department(self):
+        colleague = User.objects.create_user(
+            email="colleague@teacher-dashboard.edu",
+            password="TeacherPass123",
+            first_name="Colleague",
+            last_name="Teacher",
+            role="teacher",
+            tenant=self.school,
+            is_active=True,
+            is_verified=True,
+        )
+        StaffProfile.objects.create(
+            tenant=self.school,
+            user=colleague,
+            staff_code="MATH-DEPT-1",
+            first_name="Colleague",
+            last_name="Teacher",
+            staff_type=StaffProfile.TEACHING,
+            role="Teacher",
+            department="Mathematics",
+        )
+
+        self.client.force_authenticate(user=self.admin_user)
+        response = self.client.post(
+            "/api/app/messages/send/",
+            data={
+                "target": "department",
+                "department": "mathematics",
+                "body": "Staff meeting now.",
+                "meet_link": "https://meet.google.com/abc-defg-hij",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["message_data"]["recipient_count"], 1)
+        message = InAppMessage.objects.get(sender=self.admin_user, recipient=colleague)
+        self.assertEqual(message.attachments[-1]["url"], "https://meet.google.com/abc-defg-hij")
+        notification = Notification.objects.get(user=colleague, reference_id=message.id)
+        self.assertEqual(notification.action_url, "https://meet.google.com/abc-defg-hij")
+        self.assertIn("mathematics", notification.title)
+
+    def test_department_meeting_invite_with_no_matching_staff_returns_400(self):
+        self.client.force_authenticate(user=self.admin_user)
+        response = self.client.post(
+            "/api/app/messages/send/",
+            data={"target": "department", "department": "Nonexistent", "body": "Hello"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_message_departments_lists_distinct_departments_for_admin(self):
+        StaffProfile.objects.create(
+            tenant=self.school, staff_code="SCI-1", first_name="Sam", last_name="Science",
+            staff_type=StaffProfile.TEACHING, role="Teacher", department="Sciences",
+        )
+        StaffProfile.objects.create(
+            tenant=self.school, staff_code="SCI-2", first_name="Sue", last_name="Science",
+            staff_type=StaffProfile.TEACHING, role="Teacher", department="Sciences",
+        )
+        StaffProfile.objects.create(
+            tenant=self.school, staff_code="EXITED-1", first_name="Ex", last_name="Staff",
+            staff_type=StaffProfile.TEACHING, role="Teacher", department="Arts",
+            employment_status=StaffProfile.EXITED,
+        )
+
+        self.client.force_authenticate(user=self.admin_user)
+        response = self.client.get("/api/app/messages/departments/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["departments"], ["Sciences"])
+
+    def test_message_departments_forbidden_for_non_admin(self):
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.get("/api/app/messages/departments/")
+
+        self.assertEqual(response.status_code, 403)
+
     def test_teacher_can_message_admin_and_assigned_student_directly(self):
         student_user = User.objects.create_user(
             email="direct.student@teacher-dashboard.edu",
@@ -7150,6 +7306,51 @@ class MessageGroupChatTests(TestCase):
         self.client.force_authenticate(user=self.alice)
         student_response = self.client.get("/api/app/messages/")
         self.assertFalse(student_response.data["can_manage_groups"])
+
+    def test_member_can_send_meeting_invite_in_group(self):
+        group_id = self._create_group(student_profile_ids=[self.alice_profile.id, self.bob_profile.id]).data["group"]["id"]
+
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post(
+            f"/api/app/messages/groups/{group_id}/messages/",
+            data={"body": "Let's meet now", "meet_link": "https://meet.google.com/abc-defg-hij"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        attachment = response.data["group_message"]["attachments"][-1]
+        self.assertEqual(attachment["url"], "https://meet.google.com/abc-defg-hij")
+        self.assertEqual(attachment["content_type"], "meeting/google-meet")
+
+        message_id = response.data["group_message"]["id"]
+        notification = Notification.objects.get(user=self.bob, reference_id=message_id)
+        self.assertEqual(notification.action_url, "https://meet.google.com/abc-defg-hij")
+        self.assertEqual(notification.action_text, "Join Meeting")
+        self.assertIn("Meeting invite", notification.title)
+
+    def test_group_meeting_invite_rejects_a_non_meet_link(self):
+        group_id = self._create_group(student_profile_ids=[self.alice_profile.id]).data["group"]["id"]
+
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post(
+            f"/api/app/messages/groups/{group_id}/messages/",
+            data={"body": "Let's meet now", "meet_link": "https://evil.example.com/not-meet"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_non_member_cannot_send_meeting_invite_in_group(self):
+        group_id = self._create_group(student_profile_ids=[self.alice_profile.id]).data["group"]["id"]
+
+        self.client.force_authenticate(user=self.carol)
+        response = self.client.post(
+            f"/api/app/messages/groups/{group_id}/messages/",
+            data={"body": "Let's meet now", "meet_link": "https://meet.google.com/abc-defg-hij"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 404)
 
 
 class KidsMonitorExpiryTests(TestCase):
