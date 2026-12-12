@@ -2650,12 +2650,17 @@ def _message_recipient_queryset_for_user(user):
     # own real, active, role="staff" User so a scan can authenticate like a
     # normal API caller (see device_fleet.views.register_device) - without
     # this exclusion those show up here as messageable "staff" named e.g.
-    # "SCN-004 SchoolDom Scanner".
+    # "SCN-004 SchoolDom Scanner". The scanner_device exclusion alone misses
+    # an orphaned scanner account whose Device row was deleted or never
+    # committed (see Device._next_device_id's note on SET_NULL leaving the
+    # User behind) - the email-domain exclusion catches those too, the same
+    # fix facegate.fleet_views already applies for its own staff list.
     base = (
         User.objects.filter(tenant=user.tenant, is_active=True)
         .exclude(id=user.id)
         .exclude(role="parent")
         .exclude(scanner_device__isnull=False)
+        .exclude(email__iendswith="@scanner.schooldom.internal")
     )
     role = getattr(user, "role", "")
     if role == "parent":
@@ -6273,6 +6278,77 @@ def students_snapshot(request):
                     for subject in _scope_to_user_tenant(Subject.objects.all(), user).prefetch_related("classes").order_by("name")[:200]
                 ],
             },
+        }
+    )
+
+
+INACTIVITY_WINDOW_DAYS = 14
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def inactive_students(request):
+    """Active students with no present/late attendance in the last
+    INACTIVITY_WINDOW_DAYS days - surfaced to admins as suspend candidates
+    (e.g. a student who has stopped showing up without being formally
+    withdrawn). Newly admitted students are excluded since they haven't had
+    the full window to establish an attendance pattern yet."""
+    user = request.user
+    if not _can_manage_school_settings(user):
+        return Response(
+            {"success": False, "message": "Only administrators can view inactive students."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    today = timezone.localdate()
+    cutoff_date = today - timedelta(days=INACTIVITY_WINDOW_DAYS)
+
+    candidates = (
+        StudentProfile.objects.select_related("user", "current_class")
+        .filter(
+            user__tenant=user.tenant,
+            user__role="student",
+            user__is_active=True,
+            admission_date__lte=cutoff_date,
+        )
+        .order_by("user__first_name", "user__last_name")
+    )
+
+    attendance_tenant = _tenant_for_model(AttendanceRecord, user)
+    last_active_by_user_id = dict(
+        AttendanceRecord.objects.filter(
+            tenant=attendance_tenant,
+            student_id__in=candidates.values_list("user_id", flat=True),
+            status__in=["present", "late"],
+        )
+        .values("student_id")
+        .annotate(last_active=Max("date"))
+        .values_list("student_id", "last_active")
+    )
+
+    inactive = []
+    for profile in candidates:
+        last_active = last_active_by_user_id.get(profile.user_id)
+        if last_active is not None and last_active >= cutoff_date:
+            continue
+        inactive.append(
+            {
+                "id": str(profile.id),
+                "user_id": str(profile.user_id),
+                "name": profile.user.get_full_name() or profile.user.email,
+                "student_id": profile.student_id,
+                "class_name": _class_label(profile.current_class) if profile.current_class else "Unassigned",
+                "admission_date": profile.admission_date,
+                "last_active_date": last_active,
+                "days_inactive": (today - last_active).days if last_active else None,
+            }
+        )
+
+    return Response(
+        {
+            "success": True,
+            "window_days": INACTIVITY_WINDOW_DAYS,
+            "students": inactive,
         }
     )
 
@@ -15377,29 +15453,41 @@ def send_message(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
+    meet_link, link_error = _clean_meet_link(request.data.get("meet_link"))
+    if link_error:
+        return Response({"success": False, "message": link_error}, status=status.HTTP_400_BAD_REQUEST)
+    meeting_expires_at = _meeting_expiry(meet_link)
+    outgoing_attachments = [dict(item) for item in attachments]
+    if meet_link:
+        outgoing_attachments.append(_meet_link_attachment(meet_link))
+    title = subject or (f"Meeting invite from {request.user.get_full_name() or request.user.email}" if meet_link else None)
+
     message = InAppMessage.objects.create(
         tenant=request.user.tenant,
         sender=request.user,
         recipient=recipient,
-        subject=subject or None,
+        subject=title,
         body=body,
-        attachments=attachments,
+        attachments=outgoing_attachments,
     )
     if Notification:
         Notification.objects.create(
             tenant=request.user.tenant,
             user=recipient,
-            title=f"New message from {request.user.get_full_name() or request.user.email}",
+            title=title or f"New message from {request.user.get_full_name() or request.user.email}",
             message=body,
-            notification_type="info",
-            priority=2,
+            notification_type="alert" if meet_link else "info",
+            priority=3 if meet_link else 2,
             channel="in_app",
             is_delivered=True,
             delivered_at=timezone.now(),
-            event_type="message_received",
+            event_type="meeting_invite" if meet_link else "message_received",
             reference_id=message.id,
             reference_model="InAppMessage",
+            action_url=meet_link or None,
+            action_text="Join Meeting" if meet_link else None,
             deep_link="/messages",
+            expires_at=meeting_expires_at,
         )
 
     return Response(

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import FormattedTextarea from "./components/FormattedTextarea";
 import RichText from "./components/RichText";
 import { formatDate, MetricCard, MultiSelectBox, requestJson, Spinner, MeetingLinkField, MEET_LINK_PATTERN } from "./AppShared";
-import { CalendarClock, ClipboardList, Clock3, FileCheck, Hourglass, Megaphone, Pencil, Plus, RefreshCw, Search, Send } from "lucide-react";
+import { CalendarClock, ClipboardList, Clock3, FileCheck, Hourglass, Megaphone, Pencil, Plus, RefreshCw, Search, Send, Video } from "lucide-react";
 import { EmptyState, MetricTile, Skeleton, clockTime, dateTile, relativeDay, stagger, toneIndex } from "./teacher/TeacherKit";
 import { setLastActiveExamId, clearLastActiveExamId } from "./examBuilderDraft";
 
@@ -3345,12 +3345,13 @@ export function TeacherPastExamsPanel({ session, onEditExam, onCreateExam, loadi
   );
 }
 
-export function ClassMessageComposer({ classOptions = [], departmentOptions = [], onSend }) {
+export function ClassMessageComposer({ classOptions = [], departmentOptions = [], canBroadcastEveryone = false, onSend }) {
   const hasDepartments = departmentOptions.length > 0;
   const [audience, setAudience] = useState("class");
   const [form, setForm] = useState({ classId: "", department: "", subject: "", body: "" });
   const [attachments, setAttachments] = useState([]);
   const [meetLink, setMeetLink] = useState("");
+  const [showMeetField, setShowMeetField] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const [isSending, setIsSending] = useState(false);
@@ -3386,9 +3387,9 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
       setError("Choose a department before sending.");
       return;
     }
-    const trimmedMeetLink = meetLink.trim();
+    const trimmedMeetLink = audience === "everyone" ? "" : meetLink.trim();
     if (!form.body.trim() && attachments.length === 0 && !trimmedMeetLink) {
-      setError("Write a message, choose an attachment, or add a meeting link before sending.");
+      setError(audience === "everyone" ? "Write an announcement before sending." : "Write a message, choose an attachment, or add a meeting link before sending.");
       return;
     }
     if (trimmedMeetLink && !MEET_LINK_PATTERN.test(trimmedMeetLink)) {
@@ -3400,7 +3401,7 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
     setIsSending(true);
     try {
       const result = await onSend({
-        target: audience,
+        target: audience === "everyone" ? "school_broadcast" : audience,
         class_id: audience === "class" ? form.classId : undefined,
         department: audience === "department" ? form.department : undefined,
         subject: form.subject.trim(),
@@ -3408,10 +3409,11 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
         attachments,
         meet_link: trimmedMeetLink,
       });
-      setFeedback(result?.message || (trimmedMeetLink ? "Meeting invite sent." : "Message sent."));
+      setFeedback(result?.message || (trimmedMeetLink ? "Meeting invite sent." : audience === "everyone" ? "Announcement published." : "Message sent."));
       setForm((prev) => ({ ...prev, subject: "", body: "" }));
       setAttachments([]);
       setMeetLink("");
+      setShowMeetField(false);
       if (attachmentInputRef.current) {
         attachmentInputRef.current.value = "";
       }
@@ -3422,7 +3424,11 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
     }
   };
 
-  const canSubmit = audience === "class" ? classOptions.length > 0 : departmentOptions.length > 0;
+  const canSubmit =
+    audience === "class" ? classOptions.length > 0
+    : audience === "department" ? departmentOptions.length > 0
+    : true;
+  const showAudiencePicker = hasDepartments || canBroadcastEveryone;
 
   return (
     <article className="app-panel class-message-panel">
@@ -3437,12 +3443,13 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
       </div>
       <form className="panel-form" onSubmit={handleSubmit}>
         <div className="panel-form-grid">
-          {hasDepartments ? (
+          {showAudiencePicker ? (
             <label className="panel-field">
               Audience
               <select value={audience} onChange={(event) => setAudience(event.target.value)}>
                 <option value="class">A class</option>
-                <option value="department">A staff department</option>
+                {hasDepartments ? <option value="department">A staff department</option> : null}
+                {canBroadcastEveryone ? <option value="everyone">Everyone (school-wide announcement)</option> : null}
               </select>
             </label>
           ) : null}
@@ -3461,7 +3468,7 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
                 ))}
               </select>
             </label>
-          ) : (
+          ) : audience === "department" ? (
             <label className="panel-field">
               Department
               <select
@@ -3474,7 +3481,7 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
                 ))}
               </select>
             </label>
-          )}
+          ) : null}
           <label className="panel-field">
             Subject (optional)
             <input
@@ -3496,15 +3503,23 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
             <input ref={attachmentInputRef} type="file" multiple onChange={(event) => setAttachments(Array.from(event.target.files || []).slice(0, 5))} />
             {attachments.length ? <small className="field-note">{attachments.map((file) => file.name).join(", ")}</small> : null}
           </label>
-          <div className="panel-field full">
-            <MeetingLinkField value={meetLink} onChange={setMeetLink} disabled={isSending} />
-          </div>
+          {audience !== "everyone" ? (
+            <div className="panel-field full">
+              {showMeetField || meetLink ? (
+                <MeetingLinkField value={meetLink} onChange={setMeetLink} disabled={isSending} />
+              ) : (
+                <button type="button" className="meeting-link-toggle-btn" onClick={() => setShowMeetField(true)}>
+                  <Video size={14} aria-hidden="true" /> Add a Google Meet invite
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
         {error ? <p className="form-feedback error">{error}</p> : null}
         {feedback ? <p className="form-feedback success">{feedback}</p> : null}
         <div className="panel-form-actions">
           <button type="submit" disabled={isSending || !canSubmit}>
-            {isSending ? <><Spinner size={14} /> Sending…</> : <><Send size={15} aria-hidden="true" /> {meetLink.trim() ? "Send meeting invite" : "Send"}</>}
+            {isSending ? <><Spinner size={14} /> Sending…</> : <><Send size={15} aria-hidden="true" /> {audience === "everyone" ? "Publish announcement" : meetLink.trim() ? "Send meeting invite" : "Send"}</>}
           </button>
         </div>
       </form>

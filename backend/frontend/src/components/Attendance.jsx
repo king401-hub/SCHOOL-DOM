@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { requestJson, Spinner } from "../AppShared";
+import { InactiveStudentsPanel, requestJson, Spinner } from "../AppShared";
 import { AttendanceLogsPanel } from "../AttendanceLogs";
 
 const ADMIN_ROLES = new Set(["school_admin", "principal", "super_admin"]);
@@ -1297,12 +1297,14 @@ export function AttendanceModule({ session }) {
             { id: "scan", label: "Scan ID Card", render: () => <IdCardAttendanceScanner session={session} /> },
             { id: "students", label: "Student List", render: () => <StudentAttendanceDashboard session={session} /> },
             { id: "logs", label: "Attendance Logs", render: () => <AttendanceLogsPanel session={session} /> },
+            { id: "inactive", label: "Inactive Students", render: () => <InactiveStudentsPanel session={session} variant="panel" /> },
           ]
         : [
             { id: "dashboard", label: "Today", render: () => <AttendanceDashboard session={session} /> },
             { id: "qr", label: "QR Code", render: () => <QRCodeManagement session={session} /> },
             { id: "scan", label: "Scan ID Card", render: () => <IdCardAttendanceScanner session={session} /> },
             { id: "logs", label: "Attendance Logs", render: () => <AttendanceLogsPanel session={session} /> },
+            { id: "inactive", label: "Inactive Students", render: () => <InactiveStudentsPanel session={session} variant="panel" /> },
           ],
     [nonK12, session]
   );

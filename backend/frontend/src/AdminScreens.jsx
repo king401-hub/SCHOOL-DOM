@@ -17114,12 +17114,13 @@ function AdminMessagesScreen({
       role: roleLabel(item.role),
     }));
 
-  const handleChatSend = async (recipientValue, subject, messageBody, _selectedRecipient, attachments = []) => {
+  const handleChatSend = async (recipientValue, subject, messageBody, _selectedRecipient, attachments = [], meetLink = "") => {
     return onSendMessage?.({
       recipient_email: String(recipientValue || "").trim().toLowerCase(),
       subject: subject || "",
       body: messageBody,
       attachments,
+      meet_link: meetLink || undefined,
     }, { refresh: true });
   };
 
@@ -17139,10 +17140,11 @@ function AdminMessagesScreen({
             <MetricCard label="Active Announcements" value={summary.active_announcements ?? announcements.length} trend="Published now" />
           </div>
 
-          {canManageGroups && classOptions.length > 0 ? (
+          {canManageGroups ? (
             <ClassMessageComposer
               classOptions={classOptions}
               departmentOptions={departmentOptions}
+              canBroadcastEveryone
               onSend={(payload) => onSendMessage?.(payload, { refresh: true })}
             />
           ) : null}
@@ -17168,6 +17170,7 @@ function AdminMessagesScreen({
             onRemoveGroupMember={onRemoveGroupMember}
             onAddGroupClass={onAddGroupClass}
             onSearchStaffOptions={onSearchStaffOptions}
+            canStartMeetings
           />
         </>
       ) : null}

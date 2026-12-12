@@ -7,7 +7,9 @@ import {
   formatAiTimeRemaining,
   formatDate,
   getAiTimeGreeting,
+  InactiveStudentsPanel,
   MetricCard,
+  OngoingMeetingsBanner,
   refreshAccessToken,
   renderAiMarkdownLite,
   StudentCandidateList,
@@ -535,6 +537,8 @@ export default function AiAssistantScreen({ session, data, loading, error: dashb
       </header>
       <div className="ai-assistant-scroll" ref={scrollRef}>
         <div className="ai-assistant-stats">
+          <OngoingMeetingsBanner meetings={data?.ongoing_meetings || []} />
+          <InactiveStudentsPanel session={session} variant="suggestion" />
           <TermCountdownWidget session={session} />
           {loading && !data ? (
             <div className="metric-grid">

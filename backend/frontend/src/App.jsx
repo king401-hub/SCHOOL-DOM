@@ -4913,12 +4913,13 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
       label: `${contact.name || contact.email} - ${roleLabel(contact.role) || "Contact"}`,
     }));
 
-  const handleStaffMessageSend = async (recipientValue, subject, body, _selectedRecipient, attachments = []) => {
+  const handleStaffMessageSend = async (recipientValue, subject, body, _selectedRecipient, attachments = [], meetLink = "") => {
     await postJson(session, "/api/app/messages/send/", {
       recipient_email: recipientValue,
       subject,
       body,
       attachments,
+      meet_link: meetLink || undefined,
     });
     await loadMessages();
   };
@@ -5073,6 +5074,7 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
           onMarkRead={handleStaffMessageRead}
           onDelete={handleStaffMessageDelete}
           onRefresh={loadMessages}
+          canStartMeetings
         />
       ) : null}
     </section>
@@ -6644,8 +6646,8 @@ function TeacherWorkspace({
   );
 
   const handleCompose = useCallback(
-    (recipientValue, subject, body, _selectedRecipient, attachments = []) => {
-      return onMessageSend(recipientValue, subject, body, attachments);
+    (recipientValue, subject, body, _selectedRecipient, attachments = [], meetLink = "") => {
+      return onMessageSend(recipientValue, subject, body, attachments, meetLink);
     },
     [onMessageSend]
   );
@@ -6799,6 +6801,7 @@ function TeacherWorkspace({
               onMarkRead={onMarkMessageRead}
               onDelete={onDeleteMessage}
               onRefresh={onRefresh}
+              canStartMeetings
             />
           </div>
         </section>
@@ -10533,13 +10536,16 @@ const result =     await postJson(session, `/api/app/exams/${examId}/notify/`, p
   );
 
   const handleMessageSend = useCallback(
-async (recipientValue, subject, body, attachments = []) => {
+async (recipientValue, subject, body, attachments = [], meetLink = "") => {
     const payload = {
         subject,
         body,
       };
       if (recipientValue) {
         payload.recipient_email = recipientValue;
+      }
+      if (meetLink) {
+        payload.meet_link = meetLink;
       }
       attachments.forEach((file) => {
         if (!payload.attachments) payload.attachments = [];

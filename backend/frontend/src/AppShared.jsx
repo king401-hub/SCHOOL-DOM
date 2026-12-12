@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Paperclip, Smile, Send, Check, CheckCheck, Trash2, Phone, Video, MoreVertical, Search, X as XIcon, ChevronDown, Mic, Megaphone, Download, CalendarDays, Clock } from "lucide-react";
+import { Paperclip, Smile, Send, Check, CheckCheck, Trash2, Phone, Video, MoreVertical, Search, X as XIcon, ChevronDown, Mic, Megaphone, Download, CalendarDays, Clock, AlertTriangle, UserX } from "lucide-react";
 import {
   API_BASE_URL,
   LEGACY_SESSION_KEY,
@@ -2637,6 +2637,133 @@ export function OngoingMeetingsBanner({ meetings = [] }) {
   );
 }
 
+// Flags students with no present/late attendance in INACTIVITY_WINDOW_DAYS
+// (see users/app_views.py) so an admin can suspend an account that's stopped
+// showing up without being formally withdrawn. Used both as a dismissible
+// dashboard suggestion ("suggestion") and as a standing section on the
+// Attendance page ("panel") - both share the same fetch/suspend logic so the
+// list never drifts out of sync between the two surfaces.
+export function InactiveStudentsPanel({ session, variant = "panel" }) {
+  const [students, setStudents] = useState([]);
+  const [windowDays, setWindowDays] = useState(14);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [expanded, setExpanded] = useState(variant === "panel");
+  const [dismissed, setDismissed] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await requestJson(session, "GET", "/api/app/students/inactive/");
+      setStudents(result?.students || []);
+      if (result?.window_days) setWindowDays(result.window_days);
+    } catch (err) {
+      setError(err.message || "Could not load inactive students.");
+    } finally {
+      setLoading(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleSuspend = async (student) => {
+    if (!window.confirm(`Suspend ${student.name}'s account? They won't be able to log in until reactivated.`)) {
+      return;
+    }
+    setBusyId(student.id);
+    setError("");
+    try {
+      await requestJson(session, "PATCH", `/api/app/students/${student.id}/`, { is_active: false });
+      setStudents((prev) => prev.filter((item) => item.id !== student.id));
+    } catch (err) {
+      setError(err.message || "Could not suspend this student.");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  if (variant === "suggestion") {
+    if (loading || error || dismissed || students.length === 0) return null;
+    return (
+      <section className="inactive-students-suggestion">
+        <AlertTriangle size={16} aria-hidden="true" />
+        <div className="inactive-students-suggestion-body">
+          <strong>
+            {students.length} student{students.length === 1 ? "" : "s"} haven&rsquo;t attended in {windowDays}+ days
+          </strong>
+          <p>Worth reviewing - they may need to be suspended or followed up on.</p>
+        </div>
+        <div className="inactive-students-suggestion-actions">
+          <button type="button" onClick={() => setExpanded((prev) => !prev)}>
+            {expanded ? "Hide" : "Review"}
+          </button>
+          <button type="button" className="inactive-students-dismiss" onClick={() => setDismissed(true)} aria-label="Dismiss">
+            <XIcon size={14} />
+          </button>
+        </div>
+        {expanded ? (
+          <div className="inactive-students-suggestion-list">
+            {students.map((student) => (
+              <InactiveStudentRow key={student.id} student={student} busy={busyId === student.id} onSuspend={handleSuspend} />
+            ))}
+          </div>
+        ) : null}
+      </section>
+    );
+  }
+
+  return (
+    <article className="app-panel inactive-students-panel">
+      <div className="panel-head">
+        <div className="ts-msgcompose__title">
+          <span className="ts-msgcompose__icon" aria-hidden="true"><UserX size={18} /></span>
+          <div>
+            <h3>Inactive Students</h3>
+            <small>Active accounts with no present/late attendance in the last {windowDays} days.</small>
+          </div>
+        </div>
+      </div>
+      {error ? <p className="form-feedback error">{error}</p> : null}
+      {loading ? (
+        <p className="field-note">Loading…</p>
+      ) : students.length === 0 ? (
+        <p className="panel-empty">No students have been inactive for {windowDays}+ days.</p>
+      ) : (
+        <div className="inactive-students-list">
+          {students.map((student) => (
+            <InactiveStudentRow key={student.id} student={student} busy={busyId === student.id} onSuspend={handleSuspend} />
+          ))}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function InactiveStudentRow({ student, busy, onSuspend }) {
+  return (
+    <div className="inactive-student-row">
+      <div className="inactive-student-details">
+        <p>{student.name}</p>
+        <span>
+          {student.student_id ? `${student.student_id} - ` : ""}
+          {student.class_name}
+          {" - "}
+          {student.last_active_date
+            ? `Last seen ${formatDate(student.last_active_date)}`
+            : "Never recorded present"}
+        </span>
+      </div>
+      <button type="button" className="table-action danger" onClick={() => onSuspend(student)} disabled={busy}>
+        {busy ? <Spinner size={12} /> : "Suspend"}
+      </button>
+    </div>
+  );
+}
+
 export function MessageInboxPanel({
   title = "Messages",
   messages = [],
@@ -2660,6 +2787,7 @@ export function MessageInboxPanel({
   onRemoveGroupMember,
   onAddGroupClass,
   onSearchStaffOptions,
+  canStartMeetings = false,
 }) {
   const [filter, setFilter] = useState("all");
   const [activeThreadKey, setActiveThreadKey] = useState("");
@@ -2674,6 +2802,8 @@ export function MessageInboxPanel({
   const localMessageScope = String(sessionScope || "default");
   const [localSentMessages, setLocalSentMessages] = useState(() => readLocalSentMessages(localMessageScope));
   const [composeAttachments, setComposeAttachments] = useState([]);
+  const [composeMeetLink, setComposeMeetLink] = useState("");
+  const [showComposeMeetField, setShowComposeMeetField] = useState(false);
   const attachmentInputRef = useRef(null);
   const emojiPickerRef = useRef(null);
   const textareaRef = useRef(null);
@@ -2686,8 +2816,8 @@ export function MessageInboxPanel({
   const [loadingGroupDetail, setLoadingGroupDetail] = useState(false);
   const [groupComposeBody, setGroupComposeBody] = useState("");
   const [groupComposeAttachments, setGroupComposeAttachments] = useState([]);
-  const [groupComposeIsAnnouncement, setGroupComposeIsAnnouncement] = useState(false);
   const [groupComposeMeetLink, setGroupComposeMeetLink] = useState("");
+  const [showGroupMeetField, setShowGroupMeetField] = useState(false);
   const [groupSending, setGroupSending] = useState(false);
   const [groupComposeError, setGroupComposeError] = useState("");
   const groupAttachmentInputRef = useRef(null);
@@ -2779,14 +2909,13 @@ export function MessageInboxPanel({
     try {
       await onSendGroupMessage(activeGroupId, {
         body: groupComposeBody.trim(),
-        is_announcement: groupComposeIsAnnouncement,
         attachments: groupComposeAttachments,
         meet_link: meetLink,
       });
       setGroupComposeBody("");
       setGroupComposeAttachments([]);
-      setGroupComposeIsAnnouncement(false);
       setGroupComposeMeetLink("");
+      setShowGroupMeetField(false);
       if (groupAttachmentInputRef.current) groupAttachmentInputRef.current.value = "";
       await loadGroupDetail(activeGroupId);
     } catch (err) {
@@ -3015,15 +3144,20 @@ export function MessageInboxPanel({
       setComposeError("Select a recipient before sending.");
       return;
     }
-    if (!composeForm.body.trim() && composeAttachments.length === 0) {
+    if (!composeForm.body.trim() && composeAttachments.length === 0 && !composeMeetLink.trim()) {
       setComposeError("Add a message or attachment before sending.");
+      return;
+    }
+    const trimmedMeetLink = composeMeetLink.trim();
+    if (trimmedMeetLink && !MEET_LINK_PATTERN.test(trimmedMeetLink)) {
+      setComposeError("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx).");
       return;
     }
     setComposeError("");
     setComposeFeedback("");
     setIsComposing(true);
     try {
-      await onComposeSubmit(composeForm.recipient, composeForm.subject.trim(), composeForm.body.trim(), selectedRecipient, composeAttachments);
+      await onComposeSubmit(composeForm.recipient, composeForm.subject.trim(), composeForm.body.trim(), selectedRecipient, composeAttachments, trimmedMeetLink);
       const sentMessage = {
         id: `local-sent-${Date.now()}`,
         direction: "outgoing",
@@ -3048,9 +3182,11 @@ export function MessageInboxPanel({
         writeLocalSentMessages(next, localMessageScope);
         return next;
       });
-      setComposeFeedback("Message sent.");
+      setComposeFeedback(trimmedMeetLink ? "Meeting invite sent." : "Message sent.");
       setComposeForm((prev) => ({ ...prev, subject: "", body: "" }));
       setComposeAttachments([]);
+      setComposeMeetLink("");
+      setShowComposeMeetField(false);
       if (attachmentInputRef.current) {
         attachmentInputRef.current.value = "";
       }
@@ -3385,14 +3521,21 @@ export function MessageInboxPanel({
               {(groupComposeError || voiceRecordError) && (
                 <div className="chat-composer-feedback error">{groupComposeError || voiceRecordError}</div>
               )}
-              {canManageGroups ? (
-                <label className="chat-announcement-toggle">
-                  <input type="checkbox" checked={groupComposeIsAnnouncement} onChange={(e) => setGroupComposeIsAnnouncement(e.target.checked)} />
-                  <Megaphone size={13} /> Send as announcement
-                </label>
+              {canStartMeetings && (showGroupMeetField || groupComposeMeetLink) ? (
+                <MeetingLinkField value={groupComposeMeetLink} onChange={setGroupComposeMeetLink} disabled={groupSending} />
               ) : null}
-              <MeetingLinkField value={groupComposeMeetLink} onChange={setGroupComposeMeetLink} disabled={groupSending} />
               <div className="chat-composer-row">
+                {canStartMeetings ? (
+                  <button
+                    type="button"
+                    className={`chat-composer-icon-btn${showGroupMeetField ? " active" : ""}`}
+                    onClick={() => setShowGroupMeetField((p) => !p)}
+                    aria-label="Start a meeting"
+                    title="Start a meeting"
+                  >
+                    <Video size={20} />
+                  </button>
+                ) : null}
                 <textarea
                   className="chat-composer-input"
                   value={groupComposeBody}
@@ -3439,7 +3582,23 @@ export function MessageInboxPanel({
                 {composeError || composeFeedback}
               </div>
             )}
+            {canStartMeetings && (showComposeMeetField || composeMeetLink) ? (
+              <MeetingLinkField value={composeMeetLink} onChange={setComposeMeetLink} disabled={isComposing} />
+            ) : null}
             <div className="chat-composer-row">
+              {/* Start a meeting */}
+              {canStartMeetings ? (
+                <button
+                  type="button"
+                  className={`chat-composer-icon-btn${showComposeMeetField ? " active" : ""}`}
+                  onClick={() => setShowComposeMeetField((p) => !p)}
+                  aria-label="Start a meeting"
+                  title="Start a meeting"
+                >
+                  <Video size={20} />
+                </button>
+              ) : null}
+
               {/* Emoji button */}
               <div className="chat-emoji-wrap" ref={emojiPickerRef}>
                 <button

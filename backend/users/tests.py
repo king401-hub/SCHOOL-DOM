@@ -951,6 +951,26 @@ class EnrollmentsAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(any(item["email"] == device.scanner_user.email for item in response.data["recipients"]))
 
+    def test_messages_snapshot_never_lists_an_orphaned_scanner_account(self):
+        """A scanner's User account can outlive its Device row (SET_NULL on
+        delete, or a registration retry that never committed the Device - see
+        Device._next_device_id's note on SCN-025) - the scanner_device
+        exclusion alone misses that case since there's no Device row left to
+        match against, so the email-domain exclusion must catch it too."""
+        User.objects.create_user(
+            email="device-scn-999@scanner.schooldom.internal",
+            password=None,
+            first_name="SchoolDom Scanner",
+            last_name="SCN-999",
+            role="staff",
+            tenant=self.school,
+            is_active=True,
+        )
+
+        response = self.client.get("/api/app/messages/")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(any(item["email"] == "device-scn-999@scanner.schooldom.internal" for item in response.data["recipients"]))
+
     def test_parent_gets_no_message_recipients_and_cannot_send(self):
         parent_user = User.objects.create_user(
             email="parent.sender@smoke.edu",
@@ -1817,6 +1837,44 @@ class TeacherDashboardAPITests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertFalse(InAppMessage.objects.exists())
+
+    def test_teacher_can_send_a_meeting_invite_in_a_direct_message(self):
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.post(
+            "/api/app/messages/send/",
+            data={
+                "recipient_email": self.admin_user.email,
+                "body": "Can we hop on a quick call?",
+                "meet_link": "https://meet.google.com/abc-defg-hij",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        message = InAppMessage.objects.get(sender=self.teacher_user, recipient=self.admin_user)
+        self.assertEqual(message.attachments[-1]["url"], "https://meet.google.com/abc-defg-hij")
+        self.assertEqual(message.subject, f"Meeting invite from {self.teacher_user.get_full_name()}")
+        notification = Notification.objects.get(user=self.admin_user, reference_id=message.id)
+        self.assertEqual(notification.action_url, "https://meet.google.com/abc-defg-hij")
+        self.assertEqual(notification.action_text, "Join Meeting")
+        self.assertEqual(notification.event_type, "meeting_invite")
+        self.assertIsNotNone(notification.expires_at)
+
+    def test_direct_message_without_a_meet_link_is_unaffected(self):
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.post(
+            "/api/app/messages/send/",
+            data={"recipient_email": self.admin_user.email, "body": "Just a note, no meeting."},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        message = InAppMessage.objects.get(sender=self.teacher_user, recipient=self.admin_user)
+        self.assertEqual(message.attachments, [])
+        notification = Notification.objects.get(user=self.admin_user, reference_id=message.id)
+        self.assertEqual(notification.event_type, "message_received")
+        self.assertIsNone(notification.action_url)
+        self.assertIsNone(notification.expires_at)
 
     def test_only_admin_can_send_department_meeting_invite(self):
         self.client.force_authenticate(user=self.teacher_user)
@@ -5473,6 +5531,131 @@ class AttendanceLogsAllStudentsTests(TestCase):
         self.client.force_authenticate(user=teacher)
         response = self.client.get("/api/app/attendance/logs/students/")
         self.assertEqual(response.status_code, 403)
+
+
+class InactiveStudentsAPITests(TestCase):
+    """Flags active students with no present/late attendance in the last 14
+    days, so an admin can review them for suspension - see
+    users.app_views.inactive_students."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.school = SchoolTenant.objects.create(
+            name="Inactive Students School",
+            schema_name="inactive_students_school",
+            is_active=True,
+        )
+        self.legacy_tenant = Tenant.objects.create(
+            name="Inactive Students School Legacy",
+            slug="inactive_students_school",
+        )
+        self.classroom = Class.objects.create(name="Grade 4", section="A", tenant=self.legacy_tenant)
+
+        self.admin_user = User.objects.create_user(
+            email="admin@inactivestudents.edu",
+            password="AdminPass123",
+            role="school_admin",
+            tenant=self.school,
+            is_active=True,
+            is_verified=True,
+        )
+
+        self.today = timezone.localdate()
+        self.long_admitted = self.today - timedelta(days=60)
+
+        def _make_student(email, first_name, last_name, student_id):
+            user = User.objects.create_user(
+                email=email, password="StudentPass123", first_name=first_name, last_name=last_name,
+                role="student", tenant=self.school, is_active=True, is_verified=True,
+            )
+            profile = StudentProfile.objects.create(
+                user=user, student_id=student_id, admission_number=f"ADM-{student_id}",
+                admission_date=self.long_admitted, guardian_name="Guardian", guardian_phone="+15550003333",
+                guardian_relation="Parent", current_class=self.classroom,
+            )
+            return user, profile
+
+        self.stale_student, self.stale_profile = _make_student(
+            "stale@inactivestudents.edu", "Stale", "Student", "STU-INACT-1"
+        )
+        self.never_seen_student, self.never_seen_profile = _make_student(
+            "neverseen@inactivestudents.edu", "Never", "Seen", "STU-INACT-2"
+        )
+        self.recent_student, self.recent_profile = _make_student(
+            "recent@inactivestudents.edu", "Recent", "Student", "STU-INACT-3"
+        )
+
+        AttendanceRecord.objects.create(
+            student=self.stale_student, class_group=self.classroom,
+            date=self.today - timedelta(days=20), status="present", tenant=self.legacy_tenant,
+        )
+        # Still inactive overall despite a recent "absent" mark - absent days
+        # don't count as being active.
+        AttendanceRecord.objects.create(
+            student=self.stale_student, class_group=self.classroom,
+            date=self.today - timedelta(days=1), status="absent", tenant=self.legacy_tenant,
+        )
+        AttendanceRecord.objects.create(
+            student=self.recent_student, class_group=self.classroom,
+            date=self.today - timedelta(days=2), status="present", tenant=self.legacy_tenant,
+        )
+
+        self.client.force_authenticate(user=self.admin_user)
+
+    def test_lists_students_with_no_recent_present_or_late_record(self):
+        response = self.client.get("/api/app/students/inactive/")
+        self.assertEqual(response.status_code, 200, getattr(response, "data", response))
+        ids = {row["id"] for row in response.data["students"]}
+        self.assertEqual(ids, {str(self.stale_profile.id), str(self.never_seen_profile.id)})
+
+    def test_never_seen_student_has_no_last_active_date(self):
+        response = self.client.get("/api/app/students/inactive/")
+        row = next(r for r in response.data["students"] if r["id"] == str(self.never_seen_profile.id))
+        self.assertIsNone(row["last_active_date"])
+        self.assertIsNone(row["days_inactive"])
+
+    def test_recently_present_student_is_excluded(self):
+        response = self.client.get("/api/app/students/inactive/")
+        ids = {row["id"] for row in response.data["students"]}
+        self.assertNotIn(str(self.recent_profile.id), ids)
+
+    def test_newly_admitted_student_is_excluded_even_with_no_attendance(self):
+        newly_admitted_user = User.objects.create_user(
+            email="newbie@inactivestudents.edu", password="StudentPass123", role="student",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        StudentProfile.objects.create(
+            user=newly_admitted_user, student_id="STU-INACT-4", admission_number="ADM-STU-INACT-4",
+            admission_date=self.today - timedelta(days=3), guardian_name="Guardian",
+            guardian_phone="+15550003334", guardian_relation="Parent", current_class=self.classroom,
+        )
+        response = self.client.get("/api/app/students/inactive/")
+        names = {row["name"] for row in response.data["students"]}
+        self.assertNotIn("Newbie", " ".join(names))
+
+    def test_suspended_student_is_excluded(self):
+        self.stale_student.is_active = False
+        self.stale_student.save(update_fields=["is_active"])
+        response = self.client.get("/api/app/students/inactive/")
+        ids = {row["id"] for row in response.data["students"]}
+        self.assertNotIn(str(self.stale_profile.id), ids)
+
+    def test_a_teacher_cannot_view_inactive_students(self):
+        teacher = User.objects.create_user(
+            email="teacher@inactivestudents.edu", password="TeacherPass123", role="teacher",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        self.client.force_authenticate(user=teacher)
+        response = self.client.get("/api/app/students/inactive/")
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_can_suspend_a_flagged_student_through_student_detail(self):
+        response = self.client.patch(
+            f"/api/app/students/{self.stale_profile.id}/", {"is_active": False}, format="json"
+        )
+        self.assertEqual(response.status_code, 200, getattr(response, "data", response))
+        self.stale_student.refresh_from_db()
+        self.assertFalse(self.stale_student.is_active)
 
 
 class TeacherClassSubjectEligibilityTests(TestCase):
