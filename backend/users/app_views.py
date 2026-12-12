@@ -2865,6 +2865,38 @@ def _tenant_notifications_for_user(user):
     return Notification.objects.filter(user=user, tenant=user.tenant)
 
 
+def _ongoing_meeting_invites_for_user(user, now=None, limit=5):
+    """Meeting-invite notifications still inside their meeting window for
+    this user - lets a dashboard show "a meeting is ongoing, join now"
+    without a separate meeting model: expires_at (set when the invite is
+    created) is reused as the "still live" marker."""
+    if not Notification or not getattr(user, "tenant_id", None):
+        return []
+    now = now or timezone.now()
+    notifications = list(
+        Notification.objects.filter(
+            user=user,
+            tenant=user.tenant,
+            event_type="meeting_invite",
+            action_url__isnull=False,
+            expires_at__gte=now,
+        )
+        .exclude(action_url="")
+        .order_by("-created_at")[:limit]
+    )
+    return [
+        {
+            "id": str(item.id),
+            "title": item.title,
+            "message": item.message,
+            "meet_link": item.action_url,
+            "started_at": item.created_at,
+            "expires_at": item.expires_at,
+        }
+        for item in notifications
+    ]
+
+
 def _tenant_inbox_for_user(user):
     if not InAppMessage or not getattr(user, "tenant_id", None):
         return InAppMessage.objects.none() if InAppMessage else []
@@ -2926,6 +2958,62 @@ def _meet_link_attachment(meet_link):
     return {"name": "Join Google Meet", "url": meet_link, "content_type": "meeting/google-meet"}
 
 
+MEETING_WINDOW_MINUTES = 90
+
+
+def _meeting_expiry(meet_link, now=None):
+    """How long a meeting invite counts as "ongoing" on a dashboard. There's
+    no signal for when a meet.new call actually ends, so this is a fixed
+    window (one class period) from when the invite was sent; reuses
+    Notification.expires_at rather than a separate meeting model."""
+    if not meet_link:
+        return None
+    return (now or timezone.now()) + timedelta(minutes=MEETING_WINDOW_MINUTES)
+
+
+def _notify_admins_of_meeting(host, title, message, meet_link, expires_at, exclude_user_ids=()):
+    """Gives school admins visibility into meetings teachers/students start
+    (oversight), and - since this reuses the same Notification row the
+    recipient-side dashboard banner reads via _ongoing_meeting_invites_for_user
+    - doubles as the admin's own "ongoing meeting" dashboard entry.
+    exclude_user_ids lets a caller skip admins already notified some other
+    way (e.g. an admin who is already a member of the group chat)."""
+    if not Notification or not meet_link or not getattr(host, "tenant_id", None):
+        return
+    skip_ids = {host.id, *exclude_user_ids}
+    admins = list(
+        User.objects.filter(
+            tenant_id=host.tenant_id,
+            is_active=True,
+            role__in=["school_admin", "principal", "super_admin"],
+        ).exclude(id__in=skip_ids)
+    )
+    if not admins:
+        return
+    notifications = Notification.objects.bulk_create(
+        [
+            Notification(
+                tenant_id=host.tenant_id,
+                user=admin,
+                title=title,
+                message=message,
+                notification_type="alert",
+                priority=3,
+                channel="in_app",
+                is_delivered=True,
+                delivered_at=timezone.now(),
+                event_type="meeting_invite",
+                action_url=meet_link,
+                action_text="Join Meeting",
+                deep_link="/messages",
+                expires_at=expires_at,
+            )
+            for admin in admins
+        ]
+    )
+    push_for_notifications(notifications)
+
+
 def _group_student_candidates_queryset(user, class_id=None, search=None):
     """Active students in the admin's tenant eligible to be added to a group -
     any student, any class, no Non-K12 restriction (admin-managed groups are
@@ -2954,6 +3042,38 @@ def _student_option_payload(student_profile):
         "name": student_profile.user.get_full_name(),
         "student_id": student_profile.student_id or student_profile.admission_number or "",
         "class_label": _class_label(student_profile.current_class) if student_profile.current_class_id else "",
+    }
+
+
+def _group_staff_candidates_queryset(user, search=None):
+    """Active staff in the admin's tenant eligible to be added to a group -
+    this is who the group member picker searches (teachers and other staff,
+    not students - students are added automatically via their class)."""
+    if not StaffProfile:
+        return []
+    qs = StaffProfile.objects.select_related("user").filter(
+        tenant=user.tenant, user__isnull=False, user__is_active=True
+    ).exclude(employment_status=StaffProfile.EXITED)
+    if search:
+        needle = str(search).strip()
+        qs = qs.filter(
+            Q(user__first_name__icontains=needle)
+            | Q(user__middle_name__icontains=needle)
+            | Q(user__last_name__icontains=needle)
+            | Q(staff_code__icontains=needle)
+            | Q(role__icontains=needle)
+            | Q(department__icontains=needle)
+        )
+    return qs.order_by("user__first_name", "user__last_name")
+
+
+def _staff_option_payload(staff_profile):
+    return {
+        "staff_profile_id": str(staff_profile.id),
+        "user_id": str(staff_profile.user_id),
+        "name": staff_profile.user.get_full_name(),
+        "role": staff_profile.role or "",
+        "department": staff_profile.department or "",
     }
 
 
@@ -3091,10 +3211,8 @@ def message_groups(request):
         else:
             return Response({"success": False, "message": "A group name is required."}, status=status.HTTP_400_BAD_REQUEST)
 
-    student_profile_ids = request.data.get("student_profile_ids") or request.data.get("student_ids") or []
-    member_users = [
-        sp.user for sp in StudentProfile.objects.select_related("user").filter(user__tenant=user.tenant, id__in=student_profile_ids)
-    ]
+    staff_user_ids = request.data.get("staff_user_ids") or request.data.get("user_ids") or []
+    member_users = list(User.objects.filter(tenant=user.tenant, id__in=staff_user_ids, is_active=True))
 
     with db_transaction.atomic():
         group = MessageGroup.objects.create(
@@ -3202,6 +3320,7 @@ def send_group_message(request, group_id):
     meet_link, link_error = _clean_meet_link(request.data.get("meet_link"))
     if link_error:
         return Response({"success": False, "message": link_error}, status=status.HTTP_400_BAD_REQUEST)
+    meeting_expires_at = _meeting_expiry(meet_link)
     if meet_link:
         attachments.append(_meet_link_attachment(meet_link))
 
@@ -3240,11 +3359,18 @@ def send_group_message(request, group_id):
                     action_url=meet_link or None,
                     action_text="Join Meeting" if meet_link else None,
                     deep_link="/messages",
+                    expires_at=meeting_expires_at,
                 )
                 for membership in group.memberships.exclude(user=request.user)
             ]
         )
         push_for_notifications(group_notifications)
+        if meet_link:
+            member_ids = group.memberships.values_list("user_id", flat=True)
+            _notify_admins_of_meeting(
+                request.user, notification_title, body or "Sent an attachment", meet_link,
+                meeting_expires_at, exclude_user_ids=member_ids,
+            )
 
     return Response(
         {
@@ -3272,7 +3398,8 @@ def mark_group_read(request, group_id):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def add_group_members(request, group_id):
-    """Admin-only: add one or more students (by StudentProfile id) to a group."""
+    """Admin-only: add one or more staff (by user id) to a group. Students
+    are added automatically via their class, not hand-picked here."""
     if not MessageGroup:
         return Response(
             {"success": False, "message": "Group messaging module is not available."},
@@ -3284,21 +3411,21 @@ def add_group_members(request, group_id):
 
     group = _user_message_group_or_404(user, group_id)
 
-    student_profile_ids = request.data.get("student_profile_ids") or request.data.get("student_ids") or []
-    if not student_profile_ids:
-        return Response({"success": False, "message": "Select at least one student to add."}, status=status.HTTP_400_BAD_REQUEST)
+    staff_user_ids = request.data.get("staff_user_ids") or request.data.get("user_ids") or []
+    if not staff_user_ids:
+        return Response({"success": False, "message": "Select at least one staff member to add."}, status=status.HTTP_400_BAD_REQUEST)
 
     candidates = {
-        str(sp.id): sp.user
-        for sp in StudentProfile.objects.select_related("user").filter(user__tenant=user.tenant, id__in=student_profile_ids)
+        str(u.id): u
+        for u in User.objects.filter(tenant=user.tenant, id__in=staff_user_ids, is_active=True)
     }
     existing_member_ids = set(group.memberships.values_list("user_id", flat=True))
     to_add = [
-        candidates[str(sp_id)] for sp_id in student_profile_ids
-        if str(sp_id) in candidates and candidates[str(sp_id)].id not in existing_member_ids
+        candidates[str(uid)] for uid in staff_user_ids
+        if str(uid) in candidates and candidates[str(uid)].id not in existing_member_ids
     ]
     if not to_add:
-        return Response({"success": False, "message": "No new eligible students to add."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"success": False, "message": "No new eligible staff to add."}, status=status.HTTP_400_BAD_REQUEST)
 
     MessageGroupMembership.objects.bulk_create([MessageGroupMembership(group=group, user=member) for member in to_add])
     return Response(
@@ -3378,6 +3505,19 @@ def group_student_options(request):
     search = request.query_params.get("q") or ""
     students = _group_student_candidates_queryset(user, class_id=class_id or None, search=search or None)[:200]
     return Response({"success": True, "students": [_student_option_payload(sp) for sp in students]})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def group_staff_options(request):
+    """Admin-only: searchable staff list for the group member picker."""
+    user = request.user
+    if not _can_manage_school_settings(user):
+        return Response({"success": False, "message": "Only administrators can view this."}, status=status.HTTP_403_FORBIDDEN)
+
+    search = request.query_params.get("q") or ""
+    staff = _group_staff_candidates_queryset(user, search=search or None)[:200]
+    return Response({"success": True, "staff": [_staff_option_payload(sp) for sp in staff]})
 
 
 @api_view(["POST"])
@@ -4241,6 +4381,7 @@ def dashboard_snapshot(request):
                 }
                 for student in recent_students
             ],
+            "ongoing_meetings": _ongoing_meeting_invites_for_user(user, now=now),
         }
     )
 
@@ -5244,6 +5385,7 @@ def student_dashboard(request):
                 }
                 for item in message_recipients_qs[:100]
             ],
+            "ongoing_meetings": _ongoing_meeting_invites_for_user(user, now=now),
         }
     )
 
@@ -6025,6 +6167,7 @@ def teacher_dashboard(request):
                 }
                 for prompt in question_prompts_list
             ],
+            "ongoing_meetings": _ongoing_meeting_invites_for_user(user, now=now),
         }
     )
 
@@ -15054,6 +15197,7 @@ def send_message(request):
         meet_link, link_error = _clean_meet_link(request.data.get("meet_link"))
         if link_error:
             return Response({"success": False, "message": link_error}, status=status.HTTP_400_BAD_REQUEST)
+        meeting_expires_at = _meeting_expiry(meet_link)
 
         class_obj = get_object_or_404(class_qs, id=class_id)
         student_profiles = (
@@ -15103,11 +15247,14 @@ def send_message(request):
                         action_url=meet_link or None,
                         action_text="Join Meeting" if meet_link else None,
                         deep_link="/messages",
+                        expires_at=meeting_expires_at,
                     )
                     for msg in created_messages
                 ]
             )
             push_for_notifications(class_notifications)
+            if meet_link:
+                _notify_admins_of_meeting(request.user, title, body, meet_link, meeting_expires_at)
 
         return Response(
             {
@@ -15142,6 +15289,7 @@ def send_message(request):
         meet_link, link_error = _clean_meet_link(request.data.get("meet_link"))
         if link_error:
             return Response({"success": False, "message": link_error}, status=status.HTTP_400_BAD_REQUEST)
+        meeting_expires_at = _meeting_expiry(meet_link)
 
         staff_profiles = (
             StaffProfile.objects.select_related("user")
@@ -15193,11 +15341,14 @@ def send_message(request):
                         action_url=meet_link or None,
                         action_text="Join Meeting" if meet_link else None,
                         deep_link="/messages",
+                        expires_at=meeting_expires_at,
                     )
                     for msg in created_messages
                 ]
             )
             push_for_notifications(department_notifications)
+            if meet_link:
+                _notify_admins_of_meeting(request.user, title, body, meet_link, meeting_expires_at)
 
         return Response(
             {

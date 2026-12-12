@@ -97,6 +97,7 @@ import {
   writeOfflineExamCreateQueue,
   queueOfflineExamCreate,
   MessageInboxPanel,
+  OngoingMeetingsBanner,
   GlobalNotificationBell,
   GlobalHomeButton,
   StudentOfflineExamPage,
@@ -1232,6 +1233,8 @@ function StudentDashboard({
             </button>
           </div>
         </section>
+
+        <OngoingMeetingsBanner meetings={dashboardData.ongoing_meetings || []} />
 
         <TermCountdownWidget session={session} />
 
@@ -5367,6 +5370,8 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
           </button>
         </div>
 
+        <OngoingMeetingsBanner meetings={data.ongoing_meetings || []} />
+
         <div className="metric-grid">
           {/* Every card opens the tab where its number comes from. */}
           <MetricCard
@@ -7664,9 +7669,9 @@ function AdminShell({ session, currentPath, onNavigate, onSignOut, themePreferen
   );
 
   const handleAddGroupMembers = useCallback(
-    async (groupId, studentProfileIds) => {
+    async (groupId, staffUserIds) => {
       const result = await requestJson(session, "POST", `/api/app/messages/groups/${groupId}/members/`, {
-        student_profile_ids: studentProfileIds,
+        staff_user_ids: staffUserIds,
       });
       await loadScreen("/messages", true);
       return result;
@@ -7692,14 +7697,13 @@ function AdminShell({ session, currentPath, onNavigate, onSignOut, themePreferen
     [loadScreen, session]
   );
 
-  const handleSearchGroupStudentOptions = useCallback(
-    async ({ q = "", class_id: classId = "" } = {}) => {
+  const handleSearchGroupStaffOptions = useCallback(
+    async ({ q = "" } = {}) => {
       const params = new URLSearchParams();
       if (q) params.set("q", q);
-      if (classId) params.set("class_id", classId);
       const query = params.toString();
-      const result = await requestJson(session, "GET", `/api/app/messages/groups/student-options/${query ? `?${query}` : ""}`);
-      return result?.students || [];
+      const result = await requestJson(session, "GET", `/api/app/messages/groups/staff-options/${query ? `?${query}` : ""}`);
+      return result?.staff || [];
     },
     [session]
   );
@@ -9745,7 +9749,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
         onAddGroupMembers={handleAddGroupMembers}
         onRemoveGroupMember={handleRemoveGroupMember}
         onAddGroupClass={handleAddGroupClass}
-        onSearchStudentOptions={handleSearchGroupStudentOptions}
+        onSearchStaffOptions={handleSearchGroupStaffOptions}
         onLoadDepartments={handleLoadMessageDepartments}
       />
     );

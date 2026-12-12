@@ -103,6 +103,7 @@ urlpatterns = [
     path("messages/<uuid:message_id>/", app_views.delete_message, name="app_delete_message"),
     path("messages/groups/", app_views.message_groups, name="app_message_groups"),
     path("messages/groups/student-options/", app_views.group_student_options, name="app_group_student_options"),
+    path("messages/groups/staff-options/", app_views.group_staff_options, name="app_group_staff_options"),
     path("messages/departments/", app_views.message_departments, name="app_message_departments"),
     path("messages/groups/<uuid:group_id>/", app_views.message_group_detail, name="app_message_group_detail"),
     path("messages/groups/<uuid:group_id>/messages/", app_views.send_group_message, name="app_send_group_message"),

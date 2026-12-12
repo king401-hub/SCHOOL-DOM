@@ -2606,6 +2606,37 @@ export function MeetingLinkField({ value, onChange, disabled = false }) {
   );
 }
 
+export function OngoingMeetingsBanner({ meetings = [] }) {
+  if (!meetings.length) return null;
+  return (
+    <section className="ongoing-meetings-banner">
+      {meetings.map((meeting) => {
+        const endsAt = meeting.expires_at ? new Date(meeting.expires_at) : null;
+        return (
+          <div key={meeting.id} className="ongoing-meeting-card">
+            <span className="ongoing-meeting-pulse" aria-hidden="true" />
+            <div className="ongoing-meeting-body">
+              <strong>{meeting.title || "Meeting in progress"}</strong>
+              {meeting.message ? <p>{meeting.message}</p> : null}
+              {endsAt ? (
+                <small>Ends by {endsAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small>
+              ) : null}
+            </div>
+            <a
+              className="ongoing-meeting-join-btn"
+              href={meeting.meet_link}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Video size={14} aria-hidden="true" /> Join Meeting
+            </a>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function MessageInboxPanel({
   title = "Messages",
   messages = [],
@@ -2628,7 +2659,7 @@ export function MessageInboxPanel({
   onAddGroupMembers,
   onRemoveGroupMember,
   onAddGroupClass,
-  onSearchStudentOptions,
+  onSearchStaffOptions,
 }) {
   const [filter, setFilter] = useState("all");
   const [activeThreadKey, setActiveThreadKey] = useState("");
@@ -3468,7 +3499,7 @@ export function MessageInboxPanel({
         <GroupFormModal
           group={groupModalMode === "create" ? null : groupModalMode}
           classOptions={classOptions}
-          onSearchStudentOptions={onSearchStudentOptions}
+          onSearchStaffOptions={onSearchStaffOptions}
           onCreateGroup={onCreateGroup}
           onUpdateGroup={onUpdateGroup}
           onAddGroupMembers={onAddGroupMembers}
@@ -3484,7 +3515,7 @@ export function MessageInboxPanel({
 function GroupFormModal({
   group,
   classOptions = [],
-  onSearchStudentOptions,
+  onSearchStaffOptions,
   onCreateGroup,
   onUpdateGroup,
   onAddGroupMembers,
@@ -3508,26 +3539,26 @@ function GroupFormModal({
   const memberUserIds = useMemo(() => new Set(members.map((m) => m.id)), [members]);
 
   const runSearch = useCallback(async () => {
-    if (!onSearchStudentOptions) return;
+    if (!onSearchStaffOptions) return;
     setSearching(true);
     try {
-      const results = await onSearchStudentOptions({ q: searchTerm, class_id: "" });
+      const results = await onSearchStaffOptions({ q: searchTerm });
       setSearchResults(results || []);
     } catch (err) {
-      setError(err.message || "Could not search students.");
+      setError(err.message || "Could not search staff.");
     } finally {
       setSearching(false);
     }
-  }, [onSearchStudentOptions, searchTerm]);
+  }, [onSearchStaffOptions, searchTerm]);
 
   useEffect(() => {
     runSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchTerm]);
 
-  const toggleSelectNew = (studentProfileId) => {
+  const toggleSelectNew = (userId) => {
     setSelectedNewIds((previous) =>
-      previous.includes(studentProfileId) ? previous.filter((id) => id !== studentProfileId) : [...previous, studentProfileId]
+      previous.includes(userId) ? previous.filter((id) => id !== userId) : [...previous, userId]
     );
   };
 
@@ -3555,7 +3586,7 @@ function GroupFormModal({
         }
         onClose();
       } else {
-        await onCreateGroup?.({ name: name.trim(), description, school_class_id: classId || null, student_profile_ids: selectedNewIds });
+        await onCreateGroup?.({ name: name.trim(), description, school_class_id: classId || null, staff_user_ids: selectedNewIds });
         onClose();
       }
     } catch (err) {
@@ -3574,7 +3605,7 @@ function GroupFormModal({
       if (result?.group?.members) setMembers(result.group.members);
       setSelectedNewIds([]);
     } catch (err) {
-      setError(err.message || "Could not add students.");
+      setError(err.message || "Could not add staff.");
     } finally {
       setBusyAction("");
     }
@@ -3665,33 +3696,33 @@ function GroupFormModal({
           ) : null}
 
           <label className="panel-field">
-            Search Students
-            <input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search by name or Student ID" />
+            Search Staff
+            <input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search by name, role, or department" />
           </label>
           <div className="chat-groups-student-picker">
             {searching ? (
               <p className="panel-empty compact">Searching…</p>
             ) : searchResults.length === 0 ? (
-              <p className="panel-empty compact">No students found.</p>
+              <p className="panel-empty compact">No staff found.</p>
             ) : (
               searchResults
-                .filter((student) => !memberUserIds.has(student.user_id))
-                .map((student) => (
-                  <label key={student.student_profile_id} className="chat-groups-student-option">
+                .filter((staff) => !memberUserIds.has(staff.user_id))
+                .map((staff) => (
+                  <label key={staff.user_id} className="chat-groups-student-option">
                     <input
                       type="checkbox"
-                      checked={selectedNewIds.includes(student.student_profile_id)}
-                      onChange={() => toggleSelectNew(student.student_profile_id)}
+                      checked={selectedNewIds.includes(staff.user_id)}
+                      onChange={() => toggleSelectNew(staff.user_id)}
                     />
-                    <span>{student.name}</span>
-                    <small>{student.student_id}{student.class_label ? ` · ${student.class_label}` : ""}</small>
+                    <span>{staff.name}</span>
+                    <small>{staff.role}{staff.department ? ` · ${staff.department}` : ""}</small>
                   </label>
                 ))
             )}
           </div>
           {isEdit ? (
             <button type="button" className="btn-secondary" onClick={handleAddSelected} disabled={!selectedNewIds.length || busyAction === "add-selected"}>
-              {busyAction === "add-selected" ? "Adding…" : `Add Selected Students${selectedNewIds.length ? ` (${selectedNewIds.length})` : ""}`}
+              {busyAction === "add-selected" ? "Adding…" : `Add Selected Staff${selectedNewIds.length ? ` (${selectedNewIds.length})` : ""}`}
             </button>
           ) : null}
 

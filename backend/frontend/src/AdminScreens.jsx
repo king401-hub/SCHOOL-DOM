@@ -25,6 +25,7 @@ import {
   FilterIcon,
   MetricCard,
   MessageInboxPanel,
+  OngoingMeetingsBanner,
   ScreenState,
   Spinner,
   DEFAULT_DOCUMENT_THEME,
@@ -692,6 +693,8 @@ function AdminDashboardScreen({ user, data, loading, error, onRetry, onBroadcast
 
       {data ? (
         <>
+          <OngoingMeetingsBanner meetings={data?.ongoing_meetings || []} />
+
           <div className="metric-grid">
             <MetricCard
               label="Active Students"
@@ -17087,7 +17090,7 @@ function AdminEnrollmentsScreen({ data, loading, error, onRetry, onCreate }) {
 function AdminMessagesScreen({
   user, data, loading, error, onRetry, onSendMessage, onMarkRead, onDelete,
   onLoadGroupDetail, onSendGroupMessage, onMarkGroupRead,
-  onCreateGroup, onUpdateGroup, onDeleteGroup, onAddGroupMembers, onRemoveGroupMember, onAddGroupClass, onSearchStudentOptions,
+  onCreateGroup, onUpdateGroup, onDeleteGroup, onAddGroupMembers, onRemoveGroupMember, onAddGroupClass, onSearchStaffOptions,
   onLoadDepartments,
 }) {
   const summary = data?.summary || {};
@@ -17164,7 +17167,7 @@ function AdminMessagesScreen({
             onAddGroupMembers={onAddGroupMembers}
             onRemoveGroupMember={onRemoveGroupMember}
             onAddGroupClass={onAddGroupClass}
-            onSearchStudentOptions={onSearchStudentOptions}
+            onSearchStaffOptions={onSearchStaffOptions}
           />
         </>
       ) : null}

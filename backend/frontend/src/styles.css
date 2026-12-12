@@ -10470,6 +10470,99 @@ body[data-theme="dark"] .meeting-link-field__row > input {
   color: #ef4444;
 }
 
+.ongoing-meetings-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.ongoing-meeting-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  border-radius: 12px;
+  padding: 0.75rem 1rem;
+}
+
+.ongoing-meeting-pulse {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 0 rgba(16,185,129,0.6);
+  animation: ongoing-meeting-pulse 1.8s infinite;
+}
+
+@keyframes ongoing-meeting-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(16,185,129,0.55); }
+  70% { box-shadow: 0 0 0 8px rgba(16,185,129,0); }
+  100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+}
+
+.ongoing-meeting-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ongoing-meeting-body strong {
+  display: block;
+  font-size: 0.92rem;
+  color: #065f46;
+}
+
+.ongoing-meeting-body p {
+  margin: 0.15rem 0 0;
+  font-size: 0.82rem;
+  color: #047857;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ongoing-meeting-body small {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.74rem;
+  color: #059669;
+}
+
+.ongoing-meeting-join-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #10b981;
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 0.5rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.ongoing-meeting-join-btn:hover {
+  background: #059669;
+}
+
+body[data-theme="dark"] .ongoing-meeting-card {
+  background: rgba(16,185,129,0.1);
+  border-color: rgba(16,185,129,0.4);
+}
+
+body[data-theme="dark"] .ongoing-meeting-body strong {
+  color: #6ee7b7;
+}
+
+body[data-theme="dark"] .ongoing-meeting-body p,
+body[data-theme="dark"] .ongoing-meeting-body small {
+  color: #a7f3d0;
+}
+
 /* Voice note recording button */
 .chat-composer-icon-btn.recording {
   color: #ef4444;

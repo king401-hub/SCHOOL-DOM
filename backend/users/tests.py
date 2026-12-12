@@ -1467,6 +1467,49 @@ class StudentDashboardAPITests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertFalse(response.data["success"])
 
+    def test_student_dashboard_lists_an_ongoing_meeting_invite(self):
+        Notification.objects.create(
+            tenant=self.school,
+            user=self.student_user,
+            title="Meeting invite: Grade 10 C",
+            message="Join us now.",
+            notification_type="alert",
+            priority=3,
+            channel="in_app",
+            event_type="meeting_invite",
+            action_url="https://meet.google.com/abc-defg-hij",
+            action_text="Join Meeting",
+            expires_at=timezone.now() + timedelta(minutes=30),
+        )
+
+        self.client.force_authenticate(user=self.student_user)
+        response = self.client.get("/api/app/student/dashboard/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data["ongoing_meetings"]), 1)
+        self.assertEqual(response.data["ongoing_meetings"][0]["meet_link"], "https://meet.google.com/abc-defg-hij")
+
+    def test_student_dashboard_hides_an_expired_meeting_invite(self):
+        Notification.objects.create(
+            tenant=self.school,
+            user=self.student_user,
+            title="Meeting invite: Grade 10 C",
+            message="This already ended.",
+            notification_type="alert",
+            priority=3,
+            channel="in_app",
+            event_type="meeting_invite",
+            action_url="https://meet.google.com/abc-defg-hij",
+            action_text="Join Meeting",
+            expires_at=timezone.now() - timedelta(minutes=5),
+        )
+
+        self.client.force_authenticate(user=self.student_user)
+        response = self.client.get("/api/app/student/dashboard/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["ongoing_meetings"], [])
+
     def test_student_can_reply_to_school_admin(self):
         self.client.force_authenticate(user=self.student_user)
         response = self.client.post(
@@ -1726,6 +1769,36 @@ class TeacherDashboardAPITests(TestCase):
         self.assertEqual(notification.action_text, "Join Meeting")
         self.assertEqual(notification.notification_type, "alert")
         self.assertEqual(notification.priority, 3)
+        self.assertIsNotNone(notification.expires_at)
+        self.assertGreater(notification.expires_at, timezone.now())
+
+    def test_admin_is_notified_when_teacher_starts_a_class_meeting(self):
+        self._add_student_to_classroom()
+
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.post(
+            "/api/app/messages/send/",
+            data={
+                "target": "class",
+                "class_id": self.classroom.id,
+                "body": "Join us for today's lesson.",
+                "meet_link": "https://meet.google.com/abc-defg-hij",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        admin_notification = Notification.objects.get(
+            user=self.admin_user, event_type="meeting_invite", action_url="https://meet.google.com/abc-defg-hij",
+        )
+        self.assertEqual(admin_notification.action_text, "Join Meeting")
+        self.assertIsNotNone(admin_notification.expires_at)
+
+        self.client.force_authenticate(user=self.admin_user)
+        dashboard = self.client.get("/api/app/dashboard/")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(len(dashboard.data["ongoing_meetings"]), 1)
+        self.assertEqual(dashboard.data["ongoing_meetings"][0]["meet_link"], "https://meet.google.com/abc-defg-hij")
 
     def test_class_meeting_invite_rejects_a_non_meet_link(self):
         self._add_student_to_classroom()
@@ -7327,6 +7400,11 @@ class MessageGroupChatTests(TestCase):
         self.assertEqual(notification.action_url, "https://meet.google.com/abc-defg-hij")
         self.assertEqual(notification.action_text, "Join Meeting")
         self.assertIn("Meeting invite", notification.title)
+
+        admin_notification = Notification.objects.get(
+            user=self.admin, event_type="meeting_invite", action_url="https://meet.google.com/abc-defg-hij",
+        )
+        self.assertEqual(admin_notification.action_text, "Join Meeting")
 
     def test_group_meeting_invite_rejects_a_non_meet_link(self):
         group_id = self._create_group(student_profile_ids=[self.alice_profile.id]).data["group"]["id"]
