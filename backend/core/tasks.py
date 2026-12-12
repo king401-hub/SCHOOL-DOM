@@ -180,7 +180,8 @@ def send_daily_attendance_report(*, school_code="", today=None, dry_run=False, o
     report_date = today or timezone.localdate()
     channel = str(getattr(django_settings, "DAILY_ATTENDANCE_REPORT_CHANNEL", "sms")).strip().lower()
     override_phone = override_phone.strip()
-    schools = SchoolTenant.objects.filter(is_active=True)
+    # K-12 schools only (the default type); Non K-12 schools don't get this report.
+    schools = SchoolTenant.objects.filter(is_active=True, school_type=SchoolTenant.K12)
     if school_code:
         schools = schools.filter(schema_name__iexact=school_code)
 
@@ -283,9 +284,10 @@ def send_daily_attendance_report(*, school_code="", today=None, dry_run=False, o
         # so it carries only the headline counts; the per-teacher clock
         # lines stay WhatsApp-only.
         sms_text = (
-            f"{school.name[:28]} {report_date.strftime('%d %b')}: "
-            f"Students P{students_present} A{students_absent} L{students_late} of {total_students}. "
-            f"Staff P{staff_present} A{staff_absent} L{staff_late} of {total_staff}."
+            f"{school.name[:40]}\n"
+            f"Daily attendance report\n"
+            f"Staffs {staff_present + staff_late}/{total_staff} present\n"
+            f"Students {students_present + students_late}/{total_students} present"
         )
 
         def deliver(phone):

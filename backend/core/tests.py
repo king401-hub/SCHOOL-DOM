@@ -440,7 +440,7 @@ class DailyAttendanceReportSmsTests(TestCase):
         phone, text = mock_sms.call_args.args
         self.assertEqual(phone, "+2348012345678")
         self.assertLessEqual(len(text), 160)
-        self.assertIn("Students P1 A0 L0 of 1", text)
+        self.assertEqual(text, "Roll Call School\nDaily attendance report\nStaffs 0/0 present\nStudents 1/1 present")
         self.assertEqual(results["roll_call_sms"]["rows"][0]["outcome"], "sent")
 
     @patch("finance.services.send_kudisms")
@@ -448,3 +448,10 @@ class DailyAttendanceReportSmsTests(TestCase):
         mock_sms.return_value = {"status": "success", "error_code": "106", "msg": "sender ID does not exist"}
         row = send_daily_attendance_report()["roll_call_sms"]["rows"][0]
         self.assertTrue(row["outcome"].startswith("failed"))
+
+    @patch("finance.services.send_kudisms")
+    def test_non_k12_schools_get_no_report(self, mock_sms):
+        self.school.school_type = SchoolTenant.NON_K12
+        self.school.save()
+        self.assertEqual(send_daily_attendance_report(), {})
+        mock_sms.assert_not_called()
