@@ -76,6 +76,7 @@ from finance.services import (
     send_parent_virtual_account_fee_reminder,
     build_payment_receipt_data,
     RECEIPT_AUTO_RETRY_DELAYS,
+    SMS_RATE_LIMIT_RETRY_DELAYS,
     close_term_finance,
     deliver_payment_receipt,
     dispatch_payment_receipt_notifications,
@@ -1769,6 +1770,87 @@ class SmsWalletTests(TestCase):
         self.assertEqual(wallet.balance, 50)
         self.assertEqual(log.delivery_status, SmsMessageLog.FAILED)
         self.assertEqual(SmsWalletTransaction.objects.filter(wallet=wallet, tx_type=SmsWalletTransaction.DEBIT).count(), 0)
+
+    @patch("finance.services._run_in_background_later")
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_a_provider_rate_limit_is_retried_automatically_not_lost(self, mock_send, mock_later):
+        # Real KudiSMS corporate-route response, confirmed from production logs -
+        # fired when two wallet-billed SMS go out seconds apart (two siblings
+        # scanning the gate one after another). Before the retry existed, this
+        # was indistinguishable from any other failure and the message was gone.
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 50
+        wallet.save(update_fields=["balance", "updated_at"])
+        mock_send.return_value = {
+            "msg": "Please wait 30 seconds before resending OTP/Corporate SMS.",
+            "route": "corporate",
+            "status": "error",
+            "error_code": "429",
+        }
+
+        log = send_wallet_sms(self.school, "2348012345678", "Test message", category=SmsMessageLog.ATTENDANCE)
+        wallet.refresh_from_db()
+
+        self.assertEqual(log.delivery_status, SmsMessageLog.FAILED)
+        self.assertEqual(wallet.balance, 50)
+        mock_later.assert_called_once()
+        self.assertEqual(mock_later.call_args.args[0], SMS_RATE_LIMIT_RETRY_DELAYS[0])
+        self.assertEqual(mock_later.call_args.kwargs["pool"], "sms-retries")
+
+    @patch("finance.services._run_in_background_later")
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_the_retry_delivers_once_the_providers_window_clears(self, mock_send, mock_later):
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 50
+        wallet.save(update_fields=["balance", "updated_at"])
+        mock_send.return_value = {"status": "error", "error_code": "429", "msg": "Please wait 30 seconds"}
+
+        send_wallet_sms(self.school, "2348012345678", "Test message", category=SmsMessageLog.ATTENDANCE)
+        retry = mock_later.call_args.args[1]
+
+        mock_send.return_value = {"status": "success", "error_code": "000"}
+        mock_later.reset_mock()
+        retry()
+
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.balance, 49)
+        self.assertEqual(SmsMessageLog.objects.filter(recipient_phone="2348012345678", delivery_status=SmsMessageLog.SENT).count(), 1)
+        mock_later.assert_not_called()
+
+    @patch("finance.services._run_in_background_later")
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_rate_limit_retries_stop_after_the_last_delay(self, mock_send, mock_later):
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 50
+        wallet.save(update_fields=["balance", "updated_at"])
+        mock_send.return_value = {"status": "error", "error_code": "429", "msg": "Please wait 30 seconds"}
+
+        send_wallet_sms(self.school, "2348012345678", "Test message", category=SmsMessageLog.ATTENDANCE)
+        for expected_delay in SMS_RATE_LIMIT_RETRY_DELAYS[1:]:
+            retry = mock_later.call_args.args[1]
+            mock_later.reset_mock()
+            retry()
+            self.assertEqual(mock_later.call_args.args[0], expected_delay)
+        # One more retry exhausts the schedule - no further attempt is queued.
+        retry = mock_later.call_args.args[1]
+        mock_later.reset_mock()
+        retry()
+        mock_later.assert_not_called()
+        self.assertEqual(
+            SmsMessageLog.objects.filter(recipient_phone="2348012345678").count(),
+            1 + len(SMS_RATE_LIMIT_RETRY_DELAYS),
+        )
+
+    @patch("finance.services._run_in_background_later")
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_a_genuine_failure_is_not_retried_like_a_rate_limit(self, mock_send, mock_later):
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 50
+        wallet.save(update_fields=["balance", "updated_at"])
+        mock_send.return_value = {"status": "error", "error_code": "107", "msg": "No Phone Number provided."}
+
+        send_wallet_sms(self.school, "2348012345678", "Test message", category=SmsMessageLog.ATTENDANCE)
+        mock_later.assert_not_called()
 
     @patch("finance.services.send_ebulksms")
     def test_send_wallet_sms_raises_before_sending_when_balance_insufficient(self, mock_send):

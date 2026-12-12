@@ -1168,6 +1168,49 @@ def _dispatch_wallet_sms(phone: str, message: str, sender: str) -> dict:
     return send_ebulksms(phone, message, sender=sender)
 
 
+# KudiSMS's corporate/OTP route enforces its own ~30-second account-wide
+# throttle ("Please wait 30 seconds before resending OTP/Corporate SMS",
+# error_code "429") - not a real delivery failure, just "try again shortly".
+# Hit constantly by anything that fires two wallet-billed SMS close together
+# (two siblings tapping the gate seconds apart, a short queue of students),
+# where every send after the first in that window used to just fail silently
+# and never reach the parent. Delays are picked to clear the provider's own
+# window with a safety margin, same shape as RECEIPT_AUTO_RETRY_DELAYS above.
+SMS_RATE_LIMIT_RETRY_DELAYS = (35, 90)
+
+
+def _is_sms_rate_limited(result: dict) -> bool:
+    return isinstance(result, dict) and str(result.get("error_code")) == "429"
+
+
+def _schedule_sms_rate_limit_retry(
+    tenant, phone, message, category, actor, narration, metadata, sender,
+    charge_wallet, require_balance, retry_attempt,
+):
+    tenant_id = tenant.id
+    actor_id = actor.id if actor else None
+
+    def _retry():
+        from core.models import SchoolTenant
+        from django.contrib.auth import get_user_model
+
+        fresh_tenant = SchoolTenant.objects.get(id=tenant_id)
+        fresh_actor = get_user_model().objects.filter(id=actor_id).first() if actor_id else None
+        send_wallet_sms(
+            fresh_tenant, phone, message, category,
+            actor=fresh_actor, narration=narration, metadata=metadata, sender=sender,
+            charge_wallet=charge_wallet, require_balance=require_balance,
+            _retry_attempt=retry_attempt + 1,
+        )
+
+    _run_in_background_later(
+        SMS_RATE_LIMIT_RETRY_DELAYS[retry_attempt],
+        _retry,
+        name=f"sms-rate-limit-retry-{phone}",
+        pool="sms-retries",
+    )
+
+
 def sms_failure_reason(log: "SmsMessageLog") -> str:
     """Human-readable reason an SmsMessageLog failed, re-derived from its stored
     provider_response using the same logic send_wallet_sms used to decide not to
@@ -1187,12 +1230,20 @@ def send_wallet_sms(
     sender: str = "SchoolDom",
     charge_wallet: bool = True,
     require_balance: bool = True,
+    _retry_attempt: int = 0,
 ) -> "SmsMessageLog":
     """
     Send via eBulkSMS, then charge the school's SMS wallet (SMS_CREDITS_PER_MESSAGE
     credits) ONLY once the provider has genuinely confirmed acceptance (see
     _ebulksms_accepted). A failed/unconfirmed send is never charged, so there's
     nothing to refund.
+
+    A rejection that is just the SMS provider's own short-lived rate limit (see
+    _is_sms_rate_limited) schedules its own automatic retry a little later
+    instead of leaving this one message silently lost - this is what used to
+    make a second SMS fired moments after the first (two siblings scanned in
+    one after another, say) simply never arrive, with nothing on the school's
+    side that looked like a failure.
 
     Raises InsufficientSmsCreditsError / SmsWalletLockedError *before* the provider
     is ever called if the wallet can't cover the message - callers must catch these
@@ -1251,6 +1302,11 @@ def send_wallet_sms(
     if not accepted:
         log.delivery_status = SmsMessageLog.FAILED
         log.save(update_fields=["delivery_status", "provider_response"])
+        if _is_sms_rate_limited(result) and _retry_attempt < len(SMS_RATE_LIMIT_RETRY_DELAYS):
+            _schedule_sms_rate_limit_retry(
+                tenant, phone, message, category, actor, narration, metadata, sender,
+                charge_wallet, require_balance, _retry_attempt,
+            )
         return log
 
     if not charge_wallet:
