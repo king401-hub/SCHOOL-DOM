@@ -10423,6 +10423,53 @@ body[data-theme="dark"] .chat-search-input { color: #e2e8f0; }
   cursor: pointer;
 }
 
+.meeting-link-field {
+  margin: 0.35rem 0.2rem 0.5rem;
+}
+
+.meeting-link-field__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.meeting-link-field__row > a.table-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.meeting-link-field__row > input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.85rem;
+  font-family: inherit;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.meeting-link-field__row > input:focus {
+  outline: none;
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 3px rgba(79,70,229,0.12);
+}
+
+body[data-theme="dark"] .meeting-link-field__row > input {
+  background: #111827;
+  border-color: #1e293b;
+  color: #e2e8f0;
+}
+
+.meeting-link-field .field-note.error {
+  color: #ef4444;
+}
+
 /* Voice note recording button */
 .chat-composer-icon-btn.recording {
   color: #ef4444;

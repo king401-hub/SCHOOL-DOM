@@ -7545,6 +7545,11 @@ function AdminShell({ session, currentPath, onNavigate, onSignOut, themePreferen
     [loadScreen, session]
   );
 
+  const handleLoadMessageDepartments = useCallback(async () => {
+    const result = await requestJson(session, "GET", "/api/app/messages/departments/");
+    return result?.departments || [];
+  }, [session]);
+
   // Poll messages inbox so updates arrive without manual refresh
   useEffect(() => {
     if (messagesPollRef.current) {
@@ -9741,6 +9746,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
         onRemoveGroupMember={handleRemoveGroupMember}
         onAddGroupClass={handleAddGroupClass}
         onSearchStudentOptions={handleSearchGroupStudentOptions}
+        onLoadDepartments={handleLoadMessageDepartments}
       />
     );
   } else if (activePath === "/students") {

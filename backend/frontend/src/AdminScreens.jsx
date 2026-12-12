@@ -40,7 +40,7 @@ import {
   useCurrentTerm,
   writeStoredSession,
 } from "./AppShared";
-import { TeacherExamBuilder, TheoryGradingPanel, ExamGroupBuilder } from "./TeacherExamPanels";
+import { TeacherExamBuilder, TheoryGradingPanel, ExamGroupBuilder, ClassMessageComposer } from "./TeacherExamPanels";
 import { TeacherResultsPanel } from "./App";
 import { PageHeader, SectionCard, MetricTile, EmptyState, useAdminStudioScope } from "./teacher/TeacherKit";
 import { getLastActiveExamId, clearLastActiveExamId } from "./examBuilderDraft";
@@ -17088,10 +17088,20 @@ function AdminMessagesScreen({
   user, data, loading, error, onRetry, onSendMessage, onMarkRead, onDelete,
   onLoadGroupDetail, onSendGroupMessage, onMarkGroupRead,
   onCreateGroup, onUpdateGroup, onDeleteGroup, onAddGroupMembers, onRemoveGroupMember, onAddGroupClass, onSearchStudentOptions,
+  onLoadDepartments,
 }) {
   const summary = data?.summary || {};
   const announcements = data?.announcements || [];
   const recipients = data?.recipients || [];
+  const canManageGroups = Boolean(data?.can_manage_groups);
+  const classOptions = (data?.class_options || []).map((item) => ({ id: item.id, label: item.label }));
+  const [departmentOptions, setDepartmentOptions] = useState([]);
+
+  useEffect(() => {
+    if (!canManageGroups || !onLoadDepartments) return;
+    onLoadDepartments().then(setDepartmentOptions).catch(() => {});
+  }, [canManageGroups, onLoadDepartments]);
+
   const recipientOptions = recipients
     .filter((item) => item?.email)
     .map((item) => ({
@@ -17126,6 +17136,14 @@ function AdminMessagesScreen({
             <MetricCard label="Active Announcements" value={summary.active_announcements ?? announcements.length} trend="Published now" />
           </div>
 
+          {canManageGroups && classOptions.length > 0 ? (
+            <ClassMessageComposer
+              classOptions={classOptions}
+              departmentOptions={departmentOptions}
+              onSend={(payload) => onSendMessage?.(payload, { refresh: true })}
+            />
+          ) : null}
+
           <MessageInboxPanel
             title="Admin Chat"
             messages={data?.inbox || data?.messages || []}
@@ -17138,8 +17156,8 @@ function AdminMessagesScreen({
             onLoadGroupDetail={onLoadGroupDetail}
             onSendGroupMessage={onSendGroupMessage}
             onMarkGroupRead={onMarkGroupRead}
-            canManageGroups={Boolean(data?.can_manage_groups)}
-            classOptions={(data?.class_options || []).map((item) => ({ id: item.id, label: item.label }))}
+            canManageGroups={canManageGroups}
+            classOptions={classOptions}
             onCreateGroup={onCreateGroup}
             onUpdateGroup={onUpdateGroup}
             onDeleteGroup={onDeleteGroup}

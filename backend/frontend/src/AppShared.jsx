@@ -2575,6 +2575,37 @@ const CHAT_EMOJIS = [
   "😡","😭","😱","🤯","😬","🥺","😏","😇","🤭","😶","😪","🤤","😠","😈","👀",
 ];
 
+// Mirrors backend's _MEET_LINK_RE (users/app_views.py) - the shape meet.new
+// itself redirects to, so this only ever rejects a link before the server does.
+export const MEET_LINK_PATTERN = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
+
+export function MeetingLinkField({ value, onChange, disabled = false }) {
+  const trimmed = String(value || "").trim();
+  const isInvalid = trimmed.length > 0 && !MEET_LINK_PATTERN.test(trimmed);
+  return (
+    <div className="meeting-link-field">
+      <div className="meeting-link-field__row">
+        <a className="table-action" href="https://meet.new" target="_blank" rel="noopener noreferrer">
+          <Video size={14} aria-hidden="true" /> Start a Meeting
+        </a>
+        <input
+          type="text"
+          value={value || ""}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="Paste the meet.google.com link here"
+          aria-invalid={isInvalid}
+        />
+      </div>
+      <small className={isInvalid ? "field-note error" : "field-note"}>
+        {isInvalid
+          ? "That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx)."
+          : "Click \"Start a Meeting\", then paste the room link Google gives you to invite everyone."}
+      </small>
+    </div>
+  );
+}
+
 export function MessageInboxPanel({
   title = "Messages",
   messages = [],
@@ -2625,6 +2656,7 @@ export function MessageInboxPanel({
   const [groupComposeBody, setGroupComposeBody] = useState("");
   const [groupComposeAttachments, setGroupComposeAttachments] = useState([]);
   const [groupComposeIsAnnouncement, setGroupComposeIsAnnouncement] = useState(false);
+  const [groupComposeMeetLink, setGroupComposeMeetLink] = useState("");
   const [groupSending, setGroupSending] = useState(false);
   const [groupComposeError, setGroupComposeError] = useState("");
   const groupAttachmentInputRef = useRef(null);
@@ -2702,8 +2734,13 @@ export function MessageInboxPanel({
   const handleGroupComposeSubmit = async (event) => {
     event.preventDefault();
     if (!onSendGroupMessage || !activeGroupId) return;
-    if (!groupComposeBody.trim() && groupComposeAttachments.length === 0) {
-      setGroupComposeError("Add a message or attachment before sending.");
+    const meetLink = groupComposeMeetLink.trim();
+    if (!groupComposeBody.trim() && groupComposeAttachments.length === 0 && !meetLink) {
+      setGroupComposeError("Add a message, attachment, or meeting link before sending.");
+      return;
+    }
+    if (meetLink && !MEET_LINK_PATTERN.test(meetLink)) {
+      setGroupComposeError("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx).");
       return;
     }
     setGroupComposeError("");
@@ -2713,10 +2750,12 @@ export function MessageInboxPanel({
         body: groupComposeBody.trim(),
         is_announcement: groupComposeIsAnnouncement,
         attachments: groupComposeAttachments,
+        meet_link: meetLink,
       });
       setGroupComposeBody("");
       setGroupComposeAttachments([]);
       setGroupComposeIsAnnouncement(false);
+      setGroupComposeMeetLink("");
       if (groupAttachmentInputRef.current) groupAttachmentInputRef.current.value = "";
       await loadGroupDetail(activeGroupId);
     } catch (err) {
@@ -3321,6 +3360,7 @@ export function MessageInboxPanel({
                   <Megaphone size={13} /> Send as announcement
                 </label>
               ) : null}
+              <MeetingLinkField value={groupComposeMeetLink} onChange={setGroupComposeMeetLink} disabled={groupSending} />
               <div className="chat-composer-row">
                 <textarea
                   className="chat-composer-input"

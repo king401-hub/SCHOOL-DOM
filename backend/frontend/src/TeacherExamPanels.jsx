@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import FormattedTextarea from "./components/FormattedTextarea";
 import RichText from "./components/RichText";
-import { formatDate, MetricCard, MultiSelectBox, requestJson, Spinner } from "./AppShared";
+import { formatDate, MetricCard, MultiSelectBox, requestJson, Spinner, MeetingLinkField, MEET_LINK_PATTERN } from "./AppShared";
 import { CalendarClock, ClipboardList, Clock3, FileCheck, Hourglass, Megaphone, Pencil, Plus, RefreshCw, Search, Send } from "lucide-react";
 import { EmptyState, MetricTile, Skeleton, clockTime, dateTile, relativeDay, stagger, toneIndex } from "./teacher/TeacherKit";
 import { setLastActiveExamId, clearLastActiveExamId } from "./examBuilderDraft";
@@ -3345,9 +3345,12 @@ export function TeacherPastExamsPanel({ session, onEditExam, onCreateExam, loadi
   );
 }
 
-export function ClassMessageComposer({ classOptions = [], onSend }) {
-  const [form, setForm] = useState({ classId: "", subject: "", body: "" });
+export function ClassMessageComposer({ classOptions = [], departmentOptions = [], onSend }) {
+  const hasDepartments = departmentOptions.length > 0;
+  const [audience, setAudience] = useState("class");
+  const [form, setForm] = useState({ classId: "", department: "", subject: "", body: "" });
   const [attachments, setAttachments] = useState([]);
+  const [meetLink, setMeetLink] = useState("");
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const [isSending, setIsSending] = useState(false);
@@ -3363,14 +3366,33 @@ export function ClassMessageComposer({ classOptions = [], onSend }) {
     }));
   }, [classOptions]);
 
+  useEffect(() => {
+    if (departmentOptions.length === 0) {
+      return;
+    }
+    setForm((previous) => ({
+      ...previous,
+      department: previous.department || departmentOptions[0],
+    }));
+  }, [departmentOptions]);
+
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (!form.classId) {
+    if (audience === "class" && !form.classId) {
       setError("Choose a class before sending.");
-  return;
+      return;
     }
-    if (!form.body.trim() && attachments.length === 0) {
-      setError("Write a message or choose an attachment before sending.");
+    if (audience === "department" && !form.department) {
+      setError("Choose a department before sending.");
+      return;
+    }
+    const trimmedMeetLink = meetLink.trim();
+    if (!form.body.trim() && attachments.length === 0 && !trimmedMeetLink) {
+      setError("Write a message, choose an attachment, or add a meeting link before sending.");
+      return;
+    }
+    if (trimmedMeetLink && !MEET_LINK_PATTERN.test(trimmedMeetLink)) {
+      setError("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx).");
       return;
     }
     setError("");
@@ -3378,23 +3400,29 @@ export function ClassMessageComposer({ classOptions = [], onSend }) {
     setIsSending(true);
     try {
       const result = await onSend({
-        class_id: form.classId,
+        target: audience,
+        class_id: audience === "class" ? form.classId : undefined,
+        department: audience === "department" ? form.department : undefined,
         subject: form.subject.trim(),
         body: form.body.trim(),
         attachments,
+        meet_link: trimmedMeetLink,
       });
-      setFeedback(result?.message || "Message sent to the class.");
+      setFeedback(result?.message || (trimmedMeetLink ? "Meeting invite sent." : "Message sent."));
       setForm((prev) => ({ ...prev, subject: "", body: "" }));
       setAttachments([]);
+      setMeetLink("");
       if (attachmentInputRef.current) {
         attachmentInputRef.current.value = "";
       }
     } catch (sendError) {
-      setError(sendError.message || "Could not send class message.");
+      setError(sendError.message || "Could not send message.");
     } finally {
       setIsSending(false);
     }
   };
+
+  const canSubmit = audience === "class" ? classOptions.length > 0 : departmentOptions.length > 0;
 
   return (
     <article className="app-panel class-message-panel">
@@ -3402,27 +3430,51 @@ export function ClassMessageComposer({ classOptions = [], onSend }) {
         <div className="ts-msgcompose__title">
           <span className="ts-msgcompose__icon" aria-hidden="true"><Megaphone size={18} /></span>
           <div>
-            <h3>Message a class</h3>
-            <small>Send an announcement to every student in the class you pick.</small>
+            <h3>{hasDepartments ? "Message a class or department" : "Message a class"}</h3>
+            <small>Send an announcement, or a Google Meet invite, to everyone you pick.</small>
           </div>
         </div>
       </div>
       <form className="panel-form" onSubmit={handleSubmit}>
         <div className="panel-form-grid">
-          <label className="panel-field">
-            Class
-            <select
-              value={form.classId}
-              onChange={(event) => setForm((prev) => ({ ...prev, classId: event.target.value }))}
-            >
-              <option value="">Choose a class</option>
-              {classOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label || item.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          {hasDepartments ? (
+            <label className="panel-field">
+              Audience
+              <select value={audience} onChange={(event) => setAudience(event.target.value)}>
+                <option value="class">A class</option>
+                <option value="department">A staff department</option>
+              </select>
+            </label>
+          ) : null}
+          {audience === "class" ? (
+            <label className="panel-field">
+              Class
+              <select
+                value={form.classId}
+                onChange={(event) => setForm((prev) => ({ ...prev, classId: event.target.value }))}
+              >
+                <option value="">Choose a class</option>
+                {classOptions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label || item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label className="panel-field">
+              Department
+              <select
+                value={form.department}
+                onChange={(event) => setForm((prev) => ({ ...prev, department: event.target.value }))}
+              >
+                <option value="">Choose a department</option>
+                {departmentOptions.map((item) => (
+                  <option key={item} value={item}>{item}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="panel-field">
             Subject (optional)
             <input
@@ -3436,7 +3488,7 @@ export function ClassMessageComposer({ classOptions = [], onSend }) {
             <textarea
               value={form.body}
               onChange={(event) => setForm((prev) => ({ ...prev, body: event.target.value }))}
-              placeholder="What would you like your class to know?"
+              placeholder="What would you like them to know?"
             />
           </label>
           <label className="panel-field full">
@@ -3444,12 +3496,15 @@ export function ClassMessageComposer({ classOptions = [], onSend }) {
             <input ref={attachmentInputRef} type="file" multiple onChange={(event) => setAttachments(Array.from(event.target.files || []).slice(0, 5))} />
             {attachments.length ? <small className="field-note">{attachments.map((file) => file.name).join(", ")}</small> : null}
           </label>
+          <div className="panel-field full">
+            <MeetingLinkField value={meetLink} onChange={setMeetLink} disabled={isSending} />
+          </div>
         </div>
         {error ? <p className="form-feedback error">{error}</p> : null}
         {feedback ? <p className="form-feedback success">{feedback}</p> : null}
         <div className="panel-form-actions">
-          <button type="submit" disabled={isSending || !classOptions.length}>
-            {isSending ? <><Spinner size={14} /> Sending…</> : <><Send size={15} aria-hidden="true" /> Send to class</>}
+          <button type="submit" disabled={isSending || !canSubmit}>
+            {isSending ? <><Spinner size={14} /> Sending…</> : <><Send size={15} aria-hidden="true" /> {meetLink.trim() ? "Send meeting invite" : "Send"}</>}
           </button>
         </div>
       </form>
