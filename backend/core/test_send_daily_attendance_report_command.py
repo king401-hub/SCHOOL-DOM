@@ -37,3 +37,14 @@ class SendDailyAttendanceReportCommandTests(TestCase):
         self.assertIn("--- message ---", output)
         self.assertIn("Command Test School", output)
         self.assertIn("Attendance report", output)
+
+    def test_scheduled_commit_run_skips_weekends(self):
+        from datetime import date
+        from unittest.mock import patch
+
+        out = StringIO()
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 12)), \
+                patch("core.management.commands.send_daily_attendance_report.send_daily_attendance_report") as send:
+            call_command("send_daily_attendance_report", "--commit", stdout=out)
+        send.assert_not_called()
+        self.assertIn("Weekend", out.getvalue())

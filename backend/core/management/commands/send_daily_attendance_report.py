@@ -13,6 +13,7 @@ admin(s), without needing Celery.
         Celery beat - see [[project-no-celery-in-production]].
 
 --school limits either mode to one school's code (its schema_name).
+Weekends are skipped on a plain --commit run.
 --date overrides which day's attendance to report (default: today) - useful
 for testing against, or re-sending, a day that already has real data.
 --show-message prints the exact WhatsApp text for each school (teacher
@@ -44,6 +45,15 @@ class Command(BaseCommand):
             report_date = parse_date(options["date"])
             if not report_date:
                 raise CommandError(f"--date {options['date']!r} is not a valid YYYY-MM-DD date.")
+
+        # The scheduled run (--commit, no --date/--school/--phone) is silent on
+        # Saturdays and Sundays; any explicit target or a dry run still works.
+        if options["commit"] and not (options["date"] or options["school"] or options["phone"]):
+            from django.utils import timezone
+
+            if timezone.localdate().weekday() >= 5:
+                self.stdout.write("Weekend - no attendance report sent.")
+                return
 
         results = send_daily_attendance_report(
             school_code=options["school"].strip(), today=report_date, dry_run=not options["commit"],
