@@ -3491,10 +3491,18 @@ function GroupFormModal({
     );
   };
 
+  const handleClassChange = (value) => {
+    setClassId(value);
+    if (!isEdit && !name.trim() && value) {
+      const picked = classOptions.find((item) => String(item.id) === String(value));
+      if (picked) setName(picked.label);
+    }
+  };
+
   const handleSave = async (event) => {
     event.preventDefault();
-    if (!name.trim()) {
-      setError("Give this group a name.");
+    if (!name.trim() && !classId) {
+      setError("Give this group a name, or pick a class to name it automatically.");
       return;
     }
     setError("");
@@ -3570,21 +3578,29 @@ function GroupFormModal({
 
         <form className="chat-groups-modal-body" onSubmit={handleSave}>
           <label className="panel-field">
-            Group Name
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Science Stars" required />
-          </label>
-          <label className="panel-field">
-            Group Description
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Optional description" />
-          </label>
-          <label className="panel-field">
             Select Class
-            <select value={classId} onChange={(e) => setClassId(e.target.value)}>
+            <select value={classId} onChange={(e) => handleClassChange(e.target.value)}>
               <option value="">Custom group (no class)</option>
               {classOptions.map((item) => (
                 <option key={item.id} value={item.id}>{item.label}</option>
               ))}
             </select>
+          </label>
+          {!isEdit && classId ? (
+            <p className="panel-sub">Every student in this class is added to the group automatically.</p>
+          ) : null}
+          <label className="panel-field">
+            Group Name
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={classId ? "Defaults to the class name" : "e.g. Science Stars"}
+              required={!classId}
+            />
+          </label>
+          <label className="panel-field">
+            Group Description
+            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Optional description" />
           </label>
           {isEdit && classId ? (
             <button type="button" className="btn-secondary" onClick={handleAddClass} disabled={busyAction === "add-class"}>
