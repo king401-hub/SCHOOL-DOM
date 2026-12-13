@@ -37,6 +37,8 @@ mitigations:
 If real hardware testing turns up an actual signature field after all, add
 verification here before relying on mitigation 1 alone.
 """
+import uuid
+
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -48,8 +50,16 @@ from finance.services import sms_wallet_is_dry
 from users.app_views import _can_manage_school_settings, _resolve_school_tenant_for_user
 from users.models import StudentProfile
 
-from .models import FaceGateDevice, FaceGateEnrollment
-from .services import enroll_user_on_device, parse_device_note_time, record_checkin, senduser_payload, unenroll_user_from_device
+from .models import FaceGateDevice, FaceGateEnrollment, FaceGatePartner, FaceGatePartnerConnection
+from .services import (
+    connect_partner_to_device,
+    disconnect_partner_from_device,
+    enroll_user_on_device,
+    parse_device_note_time,
+    record_checkin,
+    senduser_payload,
+    unenroll_user_from_device,
+)
 
 # How many PENDING_ADD rows _handle_checklive is willing to look through on
 # one poll to find a person who actually has a photo uploaded - bounds the
@@ -469,3 +479,73 @@ def admin_queue_restart(request, device_pk):
         return error
     FaceGateDevice.objects.filter(pk=device.pk).update(pending_restart=True)
     return Response({'success': True, 'message': 'Restart command queued - the terminal picks it up on its next poll.'})
+
+
+# ── Outside-platform partner connections ────────────────────────────────
+# Lets a school hand one of its devices' status/attendance to another
+# company's platform (facegate.partner_api) and cut that access again -
+# see facegate.services.connect_partner_to_device/disconnect_partner_from_device.
+# Partners themselves are provisioned by SchoolDom staff only (see
+# fleet_views.fleet_partners) - a school picks from that existing list,
+# it never creates one.
+
+def _connection_payload(connection):
+    if connection is None:
+        return None
+    return {
+        'partner_id': str(connection.partner_id),
+        'partner_name': connection.partner.name,
+        'auth_token': connection.auth_token,
+        'connected_at': connection.connected_at,
+    }
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_list_partners(request):
+    if not _can_manage_school_settings(request.user):
+        return _forbidden('Only school administrators can manage face gate devices.')
+    partners = FaceGatePartner.objects.filter(is_active=True).order_by('name')
+    return Response({
+        'success': True,
+        'partners': [{'id': str(p.id), 'name': p.name} for p in partners],
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_partner_connection(request, device_pk):
+    device, error = _device_for_admin(request, device_pk)
+    if error:
+        return error
+    connection = device.partner_connections.filter(is_active=True).select_related('partner').first()
+    return Response({'success': True, 'connection': _connection_payload(connection)})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def admin_partner_connect(request, device_pk):
+    device, error = _device_for_admin(request, device_pk)
+    if error:
+        return error
+    try:
+        partner_id = uuid.UUID(str(request.data.get('partner_id') or ''))
+    except (TypeError, ValueError, AttributeError):
+        return _bad_request('partner_id must be a valid partner id.')
+    partner = FaceGatePartner.objects.filter(pk=partner_id, is_active=True).first()
+    if partner is None:
+        return _bad_request('Unknown or inactive partner.')
+    connection = connect_partner_to_device(device, partner, actor=request.user)
+    return Response({'success': True, 'connection': _connection_payload(connection)}, status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def admin_partner_disconnect(request, device_pk):
+    device, error = _device_for_admin(request, device_pk)
+    if error:
+        return error
+    disconnected = disconnect_partner_from_device(device, actor=request.user)
+    if not disconnected:
+        return _bad_request('This device has no active partner connection.')
+    return Response({'success': True})

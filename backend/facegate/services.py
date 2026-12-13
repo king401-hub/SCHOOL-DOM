@@ -22,6 +22,7 @@ every other SchoolGate terminal a school might run side by side with it.
 import base64
 import copy
 import logging
+import secrets
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -32,7 +33,13 @@ from finance.services import sms_wallet_is_dry
 from rfid_attendance.services import _legacy_tenant_for_attendance
 from users.app_views import AttendanceClockError, _record_attendance_clock
 
-from .models import ClassGateWindow, FaceGateDevice, FaceGateEnrollment, FaceGatePunch
+from .models import (
+    ClassGateWindow,
+    FaceGateDevice,
+    FaceGateEnrollment,
+    FaceGatePartnerConnection,
+    FaceGatePunch,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -356,3 +363,34 @@ def _staff_clock_hr(profile, occurred_at, event, min_seconds):
         return 'none', 'too_soon'
     StaffAttendance.objects.filter(pk=existing.pk).update(check_out=occurred_at.time().replace(microsecond=0))
     return 'clock_out', 'recorded'
+
+
+# ── Outside-platform partner connections (facegate.partner_api) ────────────
+
+def connect_partner_to_device(device, partner, actor=None):
+    """Link `partner` to `device`, issuing it a fresh bearer token for
+    facegate.partner_api. Any existing active connection on this device is
+    deactivated first - a device has at most one active partner connection
+    at a time (enforced here, not by a DB constraint - same convention as
+    FaceGateDevice.allocate_lowest_free_number)."""
+    with transaction.atomic():
+        FaceGateDevice.objects.select_for_update().get(pk=device.pk)
+        FaceGatePartnerConnection.objects.filter(device=device, is_active=True).update(
+            is_active=False, disconnected_at=timezone.now(), disconnected_by=actor,
+        )
+        return FaceGatePartnerConnection.objects.create(
+            partner=partner, device=device, auth_token=secrets.token_hex(32), connected_by=actor,
+        )
+
+
+def disconnect_partner_from_device(device, actor=None):
+    """Cut the device's active partner connection, if it has one. Blanks the
+    token so it stops authenticating immediately, even if the partner's own
+    system still has it cached - mirrors device_fleet's own revoke-by-blanking."""
+    connection = FaceGatePartnerConnection.objects.filter(device=device, is_active=True).first()
+    if connection is None:
+        return False
+    FaceGatePartnerConnection.objects.filter(pk=connection.pk).update(
+        is_active=False, auth_token='', disconnected_at=timezone.now(), disconnected_by=actor,
+    )
+    return True

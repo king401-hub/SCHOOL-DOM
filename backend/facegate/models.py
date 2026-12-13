@@ -281,6 +281,67 @@ class FaceGatePunch(models.Model):
         return f'{self.user_id} {self.occurred_at:%Y-%m-%d %H:%M} {self.action}/{self.outcome}'
 
 
+class FaceGatePartner(models.Model):
+    """One outside, non-SchoolDom school-management platform that is allowed
+    to read attendance from specific devices via facegate.partner_api.
+    Created only by SchoolDom staff (see fleet_views.fleet_partners) - a
+    school never creates one of these, it only connects to an existing one
+    (see FaceGatePartnerConnection)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120)
+    contact_email = models.EmailField(blank=True, default='')
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Face Gate Partner'
+        verbose_name_plural = 'Face Gate Partners'
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class FaceGatePartnerConnection(models.Model):
+    """Grants one FaceGatePartner read access to one device's status and
+    attendance (facegate.partner_api), and is what "cutting the connection"
+    revokes. `auth_token` is this connection's only credential - same
+    plain-token, blank-to-revoke pattern as device_fleet.Device.auth_token
+    (see device_fleet/views.py's _device_from_token and its revoke path).
+
+    `device` is a plain FK, not unique at the DB level: at most one active
+    connection per device is enforced in facegate.services
+    (connect_partner_to_device), the same way FaceGateDevice's own
+    allocate_lowest_free_number already expects its caller to hold a row
+    lock rather than leaning on a DB constraint."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    partner = models.ForeignKey(FaceGatePartner, on_delete=models.CASCADE, related_name='connections')
+    device = models.ForeignKey(FaceGateDevice, on_delete=models.CASCADE, related_name='partner_connections')
+    auth_token = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    is_active = models.BooleanField(default=True)
+    connected_at = models.DateTimeField(auto_now_add=True)
+    connected_by = models.ForeignKey(
+        'users.User', null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+    disconnected_at = models.DateTimeField(null=True, blank=True)
+    disconnected_by = models.ForeignKey(
+        'users.User', null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+
+    class Meta:
+        verbose_name = 'Face Gate Partner Connection'
+        verbose_name_plural = 'Face Gate Partner Connections'
+        ordering = ['-connected_at']
+        indexes = [
+            models.Index(fields=['device', 'is_active'], name='facegate_conn_dev_active_idx'),
+        ]
+
+    def __str__(self):
+        return f'{self.partner.name} <-> {self.device.label or self.device.device_id} ({"active" if self.is_active else "disconnected"})'
+
+
 class ClassGateWindow(models.Model):
     """Custom clock-in / late / clock-out times for one class, used instead of
     the school's gate settings for that class's students on face gates.

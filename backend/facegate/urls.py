@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import fk_protocol, fleet_views, views
+from . import fk_protocol, fleet_views, partner_api, views
 
 urlpatterns = [
     # Device-facing - one URL, commands multiplexed by the JSON body's
@@ -11,6 +11,11 @@ urlpatterns = [
     # JSON) - reached through nginx on the device port, see fk_protocol.py.
     path('fk/', fk_protocol.fk_device_api, name='facegate-fk-device-api'),
 
+    # Outside-platform partner API (another company's backend, bearer-token
+    # authenticated - see partner_api.py's module docstring). Read-only.
+    path('partner/device/', partner_api.partner_device_status, name='facegate-partner-device'),
+    path('partner/attendance/', partner_api.partner_attendance, name='facegate-partner-attendance'),
+
     # Admin-facing (SchoolDom's own convention, authenticated).
     path('admin/devices', views.admin_list_devices, name='facegate-admin-list-devices'),
     path('admin/devices/register', views.admin_register_device, name='facegate-admin-register-device'),
@@ -19,6 +24,10 @@ urlpatterns = [
     path('admin/devices/<uuid:device_pk>/unenroll', views.admin_bulk_unenroll, name='facegate-admin-bulk-unenroll'),
     path('admin/devices/<uuid:device_pk>/opendoor', views.admin_queue_opendoor, name='facegate-admin-opendoor'),
     path('admin/devices/<uuid:device_pk>/restart', views.admin_queue_restart, name='facegate-admin-restart'),
+    path('admin/partners', views.admin_list_partners, name='facegate-admin-list-partners'),
+    path('admin/devices/<uuid:device_pk>/partner-connection', views.admin_partner_connection, name='facegate-admin-partner-connection'),
+    path('admin/devices/<uuid:device_pk>/partner-connect', views.admin_partner_connect, name='facegate-admin-partner-connect'),
+    path('admin/devices/<uuid:device_pk>/partner-disconnect', views.admin_partner_disconnect, name='facegate-admin-partner-disconnect'),
 
     # Superadmin fleet (SchoolDom Superadmin Panel -> Face Gates).
     path('fleet/devices/', fleet_views.fleet_devices, name='facegate-fleet-devices'),
@@ -36,6 +45,10 @@ urlpatterns = [
     path('fleet/devices/<uuid:device_pk>/terminal-users/', fleet_views.fleet_terminal_users, name='facegate-fleet-terminal-users'),
     path('fleet/devices/<uuid:device_pk>/delete-ids/', fleet_views.fleet_delete_ids, name='facegate-fleet-delete-ids'),
     path('fleet/devices/<uuid:device_pk>/punches/', fleet_views.fleet_punches, name='facegate-fleet-punches'),
+    path('fleet/partners/', fleet_views.fleet_partners, name='facegate-fleet-partners'),
+    path('fleet/partners/create/', fleet_views.fleet_partner_create, name='facegate-fleet-partner-create'),
+    path('fleet/devices/<uuid:device_pk>/partner-connect/', fleet_views.fleet_partner_connect, name='facegate-fleet-partner-connect'),
+    path('fleet/devices/<uuid:device_pk>/partner-disconnect/', fleet_views.fleet_partner_disconnect, name='facegate-fleet-partner-disconnect'),
     path('fleet/schools/<int:school_id>/gate-times/', fleet_views.fleet_gate_times, name='facegate-fleet-gate-times'),
     path('fleet/schools/<int:school_id>/gate-times/set/', fleet_views.fleet_gate_times_set, name='facegate-fleet-gate-times-set'),
     path('fleet/schools/<int:school_id>/gate-times/school/', fleet_views.fleet_gate_times_school, name='facegate-fleet-gate-times-school'),
