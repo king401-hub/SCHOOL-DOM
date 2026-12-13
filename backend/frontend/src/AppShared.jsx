@@ -3521,21 +3521,16 @@ export function MessageInboxPanel({
               {(groupComposeError || voiceRecordError) && (
                 <div className="chat-composer-feedback error">{groupComposeError || voiceRecordError}</div>
               )}
-              {canStartMeetings && (showGroupMeetField || groupComposeMeetLink) ? (
-                <MeetingLinkField value={groupComposeMeetLink} onChange={setGroupComposeMeetLink} disabled={groupSending} />
+              {canStartMeetings ? (
+                showGroupMeetField || groupComposeMeetLink ? (
+                  <MeetingLinkField value={groupComposeMeetLink} onChange={setGroupComposeMeetLink} disabled={groupSending} />
+                ) : (
+                  <button type="button" className="meeting-link-toggle-btn" onClick={() => setShowGroupMeetField(true)}>
+                    <Video size={14} aria-hidden="true" /> Start a meeting
+                  </button>
+                )
               ) : null}
               <div className="chat-composer-row">
-                {canStartMeetings ? (
-                  <button
-                    type="button"
-                    className={`chat-composer-icon-btn${showGroupMeetField ? " active" : ""}`}
-                    onClick={() => setShowGroupMeetField((p) => !p)}
-                    aria-label="Start a meeting"
-                    title="Start a meeting"
-                  >
-                    <Video size={20} />
-                  </button>
-                ) : null}
                 <textarea
                   className="chat-composer-input"
                   value={groupComposeBody}
@@ -3582,23 +3577,16 @@ export function MessageInboxPanel({
                 {composeError || composeFeedback}
               </div>
             )}
-            {canStartMeetings && (showComposeMeetField || composeMeetLink) ? (
-              <MeetingLinkField value={composeMeetLink} onChange={setComposeMeetLink} disabled={isComposing} />
+            {canStartMeetings ? (
+              showComposeMeetField || composeMeetLink ? (
+                <MeetingLinkField value={composeMeetLink} onChange={setComposeMeetLink} disabled={isComposing} />
+              ) : (
+                <button type="button" className="meeting-link-toggle-btn" onClick={() => setShowComposeMeetField(true)}>
+                  <Video size={14} aria-hidden="true" /> Start a meeting
+                </button>
+              )
             ) : null}
             <div className="chat-composer-row">
-              {/* Start a meeting */}
-              {canStartMeetings ? (
-                <button
-                  type="button"
-                  className={`chat-composer-icon-btn${showComposeMeetField ? " active" : ""}`}
-                  onClick={() => setShowComposeMeetField((p) => !p)}
-                  aria-label="Start a meeting"
-                  title="Start a meeting"
-                >
-                  <Video size={20} />
-                </button>
-              ) : null}
-
               {/* Emoji button */}
               <div className="chat-emoji-wrap" ref={emojiPickerRef}>
                 <button
