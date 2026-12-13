@@ -47,6 +47,20 @@ SKIP_PATHS = frozenset(
         # command queued a moment after a "no command" poll would stay hidden
         # until the TTL expired.
         "/api/facegate/fk/",
+        # dev_portal's own bearer tokens (a developer's session token, or a
+        # DeveloperApiKey) are not JWTs - _requester_fingerprint can't parse
+        # them, so every caller here falls back to the same ("anon", None)
+        # bucket regardless of which account/school is actually calling.
+        # Two different schools posting the same-shaped body (e.g. the same
+        # {"units": 100} SMS top-up, or two API keys created with the same
+        # default label) within the TTL would otherwise be handed each
+        # other's cached response - a genuine cross-tenant leak, not just a
+        # replay-safety nuance.
+        "/api/dev-portal/api-keys/",
+        "/api/dev-portal/sms-wallet/purchase/",
+        "/api/dev-portal/partner/devices/register/",
+        "/api/dev-portal/partner/people/",
+        "/api/dev-portal/partner/people/remove/",
     }
 )
 

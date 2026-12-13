@@ -164,10 +164,15 @@ def _gate_sms_text(school, student, action, event, occurred_at=None):
     time_str = moment.strftime('%I:%M %p').lstrip('0')
     date_str = moment.strftime('%b %d')
     name = student.get_full_name() or student.email
+    # A SchoolGate-only school is running someone else's platform day to day
+    # (see dev_portal) - the device is the only SchoolDom-branded thing the
+    # parent ever sees, so it gets a small attribution tag, same idea as a
+    # Paystack checkout's "Powered by Paystack".
+    suffix = ' (Powered by SchoolDom)' if school.product == SchoolTenant.PRODUCT_SCHOOLGATE else ''
     if action == 'clock_out':
-        return f'{name} left school at {time_str} on {date_str}. -{school.name}'
+        return f'{name} left school at {time_str} on {date_str}. -{school.name}{suffix}'
     event_label = {'early': 'arrived (early)', 'late': 'arrived (late)'}.get(event, 'arrived')
-    return f'{name} {event_label} at {time_str} on {date_str}. -{school.name}'
+    return f'{name} {event_label} at {time_str} on {date_str}. -{school.name}{suffix}'
 
 
 def _send_gate_sms(school, student_user, student_profile, action, event, occurred_at=None):

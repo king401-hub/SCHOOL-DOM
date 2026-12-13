@@ -31,13 +31,10 @@ from .models import (
     FaceGateCommand,
     FaceGateDevice,
     FaceGateEnrollment,
-    FaceGatePartner,
     FaceGatePunch,
 )
 from .services import (
     _school_tzinfo,
-    connect_partner_to_device,
-    disconnect_partner_from_device,
     enroll_user_on_device,
     unenroll_user_from_device,
 )
@@ -821,90 +818,3 @@ def fleet_delete_ids(request, device_pk):
     remaining = [n for n in (device.terminal_user_ids or []) if n not in set(ids)]
     FaceGateDevice.objects.filter(pk=device.pk).update(terminal_user_ids=remaining)
     return Response({'success': True, 'queued': queued, 'message': f'{queued} ID(s) will be deleted from the terminal.'})
-
-
-# ── Outside-platform partners (superadmin) ──────────────────────────────
-# Partners (FaceGatePartner) are SchoolDom's own curated list of outside
-# platforms - only superadmin creates them. Connecting/disconnecting a
-# device to one of them is also available to the device's own school admin
-# (see views.admin_partner_connect/_disconnect) - this fleet version works
-# across any school, the same split registration already has
-# (admin_register_device vs fleet_register).
-
-def _partner_connection_payload(connection):
-    if connection is None:
-        return None
-    return {
-        'partner_id': str(connection.partner_id),
-        'partner_name': connection.partner.name,
-        'auth_token': connection.auth_token,
-        'connected_at': connection.connected_at,
-    }
-
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def fleet_partners(request):
-    forbidden = _require_superadmin(request.user)
-    if forbidden:
-        return forbidden
-    partners = FaceGatePartner.objects.all().order_by('name')
-    return Response({
-        'success': True,
-        'partners': [
-            {'id': str(p.id), 'name': p.name, 'contact_email': p.contact_email, 'is_active': p.is_active}
-            for p in partners
-        ],
-    })
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def fleet_partner_create(request):
-    forbidden = _require_superadmin(request.user)
-    if forbidden:
-        return forbidden
-    name = str(request.data.get('name') or '').strip()
-    if not name:
-        return _bad('name is required.')
-    partner = FaceGatePartner.objects.create(
-        name=name, contact_email=str(request.data.get('contact_email') or '').strip(),
-    )
-    return Response(
-        {'success': True, 'partner': {'id': str(partner.id), 'name': partner.name}},
-        status=status.HTTP_201_CREATED,
-    )
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def fleet_partner_connect(request, device_pk):
-    forbidden = _require_superadmin(request.user)
-    if forbidden:
-        return forbidden
-    device = _get_device(device_pk)
-    if device is None:
-        return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
-    partner_ids = _uuids([request.data.get('partner_id')]) if request.data.get('partner_id') else []
-    partner = FaceGatePartner.objects.filter(pk=partner_ids[0], is_active=True).first() if partner_ids else None
-    if partner is None:
-        return _bad('Unknown or inactive partner.')
-    connection = connect_partner_to_device(device, partner, actor=request.user)
-    return Response(
-        {'success': True, 'connection': _partner_connection_payload(connection)}, status=status.HTTP_201_CREATED,
-    )
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def fleet_partner_disconnect(request, device_pk):
-    forbidden = _require_superadmin(request.user)
-    if forbidden:
-        return forbidden
-    device = _get_device(device_pk)
-    if device is None:
-        return _bad('Device not found.', status.HTTP_404_NOT_FOUND)
-    disconnected = disconnect_partner_from_device(device, actor=request.user)
-    if not disconnected:
-        return _bad('This device has no active partner connection.')
-    return Response({'success': True})

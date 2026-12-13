@@ -5,8 +5,6 @@ from .models import (
     FaceGateCommand,
     FaceGateDevice,
     FaceGateEnrollment,
-    FaceGatePartner,
-    FaceGatePartnerConnection,
     FaceGatePunch,
 )
 
@@ -49,19 +47,3 @@ class FaceGatePunchAdmin(admin.ModelAdmin):
 class ClassGateWindowAdmin(admin.ModelAdmin):
     list_display = ['tenant', 'class_ref', 'early_start', 'early_end', 'clockout_start', 'clockout_end']
     list_filter = ['tenant']
-
-
-@admin.register(FaceGatePartner)
-class FaceGatePartnerAdmin(admin.ModelAdmin):
-    list_display = ['name', 'contact_email', 'is_active', 'created_at']
-    search_fields = ['name', 'contact_email']
-    readonly_fields = ['id', 'created_at']
-
-
-@admin.register(FaceGatePartnerConnection)
-class FaceGatePartnerConnectionAdmin(admin.ModelAdmin):
-    list_display = ['partner', 'device', 'is_active', 'connected_at', 'disconnected_at']
-    list_filter = ['is_active', 'partner']
-    search_fields = ['device__device_id', 'device__label', 'partner__name']
-    raw_id_fields = ['device', 'connected_by', 'disconnected_by']
-    readonly_fields = ['id', 'auth_token', 'connected_at', 'disconnected_at']

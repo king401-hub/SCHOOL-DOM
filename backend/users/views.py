@@ -137,6 +137,103 @@ def generate_unique_domain(schema_name):
         candidate = f"{schema_name}-{counter}.school.local"
 
     return candidate
+
+
+def provision_school_tenant(
+    school_name, school_code=None, school_type=None, email=None, phone=None,
+    address=None, product=None, schoolgate_plan=None,
+):
+    """Create a new SchoolTenant end to end: schema/domain allocation, the
+    legacy tenants.Tenant mirror, its primary Domain, and (for a SchoolGate
+    tenant) the activation-credit pool plus an implicit Term to bill against,
+    or (for a full-product tenant) the free registration credits. Retries on
+    a schema/domain collision, same as create_school's own retry loop before
+    this was extracted for dev_portal's self-serve signup to reuse too.
+    Notifies support@ on success. Returns (tenant, domain_name, credit_pool,
+    requested_code)."""
+    product = product or SchoolTenant.PRODUCT_FULL
+    preferred = school_code or school_name
+    requested_code = normalize_school_code(preferred)
+
+    for _ in range(5):
+        schema_name = generate_unique_schema_name(preferred)
+        domain_name = generate_unique_domain(schema_name)
+
+        try:
+            with transaction.atomic():
+                tenant = SchoolTenant.objects.create(
+                    name=school_name,
+                    schema_name=schema_name,
+                    school_type=school_type or SchoolTenant.K12,
+                    email=email or None,
+                    phone=phone or None,
+                    address=address or None,
+                    is_active=True,
+                    compliance_deadline_reference_at=timezone.now(),
+                    product=product,
+                    subscription_tier=(schoolgate_plan or 'basic') if product == SchoolTenant.PRODUCT_SCHOOLGATE else 'free',
+                )
+
+                Tenant.objects.get_or_create(
+                    slug=schema_name,
+                    defaults={'name': school_name},
+                )
+
+                Domain.objects.create(
+                    tenant=tenant,
+                    domain=domain_name,
+                    is_primary=True,
+                )
+                if product == SchoolTenant.PRODUCT_SCHOOLGATE:
+                    credit_pool = get_or_create_activation_credit_pool(tenant)
+                    from academic.models import AcademicYear, Term
+
+                    legacy_tenant = Tenant.objects.get(slug=schema_name)
+                    today = timezone.localdate()
+                    academic_year = AcademicYear.objects.create(
+                        tenant=legacy_tenant,
+                        name=f"{today.year}/{today.year + 1}",
+                        start_date=today,
+                        end_date=today + timedelta(days=365),
+                        is_active=True,
+                    )
+                    Term.objects.create(
+                        tenant=legacy_tenant,
+                        academic_year=academic_year,
+                        name="Term 1",
+                        start_date=today,
+                        end_date=today + timedelta(days=120),
+                        is_active=True,
+                    )
+                else:
+                    credit_pool = grant_school_registration_credits(tenant, credits=50)
+        except IntegrityError:
+            continue
+
+        try:
+            support_email = getattr(settings, "SCHOOLDOM_SUPPORT_EMAIL", None) or "support@schooldom.academy"
+            send_mail(
+                f"New school signed up: {tenant.name}",
+                (
+                    f"A new school has signed up on SchoolDom.\n\n"
+                    f"School name: {tenant.name}\n"
+                    f"School code: {tenant.schema_name}\n"
+                    f"Sign-up date: {tenant.created_on.strftime('%Y-%m-%d')}\n"
+                ),
+                settings.DEFAULT_FROM_EMAIL,
+                [support_email],
+                fail_silently=False,
+            )
+            tenant.signup_notification_sent_at = timezone.now()
+            tenant.save(update_fields=["signup_notification_sent_at"])
+        except Exception:
+            logger.warning("Signup notification email failed for school %s.", tenant.schema_name, exc_info=True)
+
+        return tenant, domain_name, credit_pool, requested_code
+
+    raise RuntimeError("Could not allocate a unique school code. Please try again.")
+
+
 def get_client_ip(request):
     """Get client IP address from request"""
     x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
@@ -786,123 +883,41 @@ def create_school(request):
                 'conflict_resolved': existing.schema_name != requested_code,
             }, status=status.HTTP_201_CREATED)
 
-    # Retry loop for rare race conditions on unique constraints.
-    for _ in range(5):
-        schema_name = generate_unique_schema_name(preferred)
-        domain_name = generate_unique_domain(schema_name)
+    try:
+        tenant, domain_name, credit_pool, requested_code = provision_school_tenant(
+            school_name=payload['school_name'],
+            school_code=payload.get('school_code'),
+            school_type=payload.get('school_type'),
+            email=payload.get('email'),
+            phone=payload.get('phone'),
+            address=payload.get('address'),
+            product=payload.get('product'),
+            schoolgate_plan=payload.get('schoolgate_plan'),
+        )
+    except RuntimeError as exc:
+        return Response({'success': False, 'message': str(exc)}, status=status.HTTP_409_CONFLICT)
 
-        try:
-            with transaction.atomic():
-                product = payload.get('product') or SchoolTenant.PRODUCT_FULL
-                tenant = SchoolTenant.objects.create(
-                    name=payload['school_name'],
-                    schema_name=schema_name,
-                    school_type=payload.get('school_type') or SchoolTenant.K12,
-                    email=payload.get('email') or None,
-                    phone=payload.get('phone') or None,
-                    address=payload.get('address') or None,
-                    is_active=True,
-                    compliance_deadline_reference_at=timezone.now(),
-                    product=product,
-                    # subscription_tier is otherwise decorative (see
-                    # superadmin_dashboard/services.py) - for a SchoolGate
-                    # tenant it's the actual billing plan (basic/premium).
-                    subscription_tier=(payload.get('schoolgate_plan') or 'basic') if product == SchoolTenant.PRODUCT_SCHOOLGATE else 'free',
-                )
-
-                # Keep legacy tenant model in sync for modules still using tenants.Tenant.
-                Tenant.objects.get_or_create(
-                    slug=schema_name,
-                    defaults={'name': payload['school_name']},
-                )
-
-                Domain.objects.create(
-                    tenant=tenant,
-                    domain=domain_name,
-                    is_primary=True,
-                )
-                # SchoolGate schools don't get the free-registration credits -
-                # those only apply to full SchoolDom accounts. A SchoolGate
-                # school gets them retroactively if/when it later activates
-                # full School Management (see schoolgate_activate_full).
-                if product == SchoolTenant.PRODUCT_SCHOOLGATE:
-                    credit_pool = get_or_create_activation_credit_pool(tenant)
-                    # The Academics module (where a full-product admin would
-                    # normally set this up) is locked for SchoolGate - without
-                    # a Term to bill against, a SchoolGate school could never
-                    # pay its termly subscription. Seed one implicit term,
-                    # mirroring academic.models.sync_implicit_term_for_non_k12_year's
-                    # "one term stands in for a period the school doesn't
-                    # manage directly" pattern.
-                    from academic.models import AcademicYear, Term
-
-                    legacy_tenant = Tenant.objects.get(slug=schema_name)
-                    today = timezone.localdate()
-                    academic_year = AcademicYear.objects.create(
-                        tenant=legacy_tenant,
-                        name=f"{today.year}/{today.year + 1}",
-                        start_date=today,
-                        end_date=today + timedelta(days=365),
-                        is_active=True,
-                    )
-                    Term.objects.create(
-                        tenant=legacy_tenant,
-                        academic_year=academic_year,
-                        name="Term 1",
-                        start_date=today,
-                        end_date=today + timedelta(days=120),
-                        is_active=True,
-                    )
-                else:
-                    credit_pool = grant_school_registration_credits(tenant, credits=50)
-
-            try:
-                support_email = getattr(settings, "SCHOOLDOM_SUPPORT_EMAIL", None) or "support@schooldom.academy"
-                send_mail(
-                    f"New school signed up: {tenant.name}",
-                    (
-                        f"A new school has signed up on SchoolDom.\n\n"
-                        f"School name: {tenant.name}\n"
-                        f"School code: {tenant.schema_name}\n"
-                        f"Sign-up date: {tenant.created_on.strftime('%Y-%m-%d')}\n"
-                    ),
-                    settings.DEFAULT_FROM_EMAIL,
-                    [support_email],
-                    fail_silently=False,
-                )
-                tenant.signup_notification_sent_at = timezone.now()
-                tenant.save(update_fields=["signup_notification_sent_at"])
-            except Exception:
-                logger.warning("Signup notification email failed for school %s.", tenant.schema_name, exc_info=True)
-
-            is_schoolgate = tenant.product == SchoolTenant.PRODUCT_SCHOOLGATE
-            return Response({
-                'success': True,
-                'message': (
-                    f'School created on the SchoolGate {tenant.subscription_tier.title()} plan.'
-                    if is_schoolgate
-                    else 'School created successfully with 50 free activation credits.'
-                ),
-                'school': {
-                    'id': tenant.id,
-                    'name': tenant.name,
-                    'school_code': tenant.schema_name,
-                    'domain': domain_name,
-                    'free_credits': credit_pool.balance,
-                    'school_type': tenant.school_type,
-                    'product': tenant.product,
-                    'schoolgate_plan': tenant.subscription_tier if is_schoolgate else None,
-                },
-                'requested_code': requested_code,
-                'conflict_resolved': tenant.schema_name != requested_code,
-            }, status=status.HTTP_201_CREATED)
-        except IntegrityError:
-            continue
-
+    is_schoolgate = tenant.product == SchoolTenant.PRODUCT_SCHOOLGATE
     return Response({
-        'success': False,
-        'message': 'Could not allocate a unique school code. Please try again.'
-    }, status=status.HTTP_409_CONFLICT)
+        'success': True,
+        'message': (
+            f'School created on the SchoolGate {tenant.subscription_tier.title()} plan.'
+            if is_schoolgate
+            else 'School created successfully with 50 free activation credits.'
+        ),
+        'school': {
+            'id': tenant.id,
+            'name': tenant.name,
+            'school_code': tenant.schema_name,
+            'domain': domain_name,
+            'free_credits': credit_pool.balance,
+            'school_type': tenant.school_type,
+            'product': tenant.product,
+            'schoolgate_plan': tenant.subscription_tier if is_schoolgate else None,
+        },
+        'requested_code': requested_code,
+        'conflict_resolved': tenant.schema_name != requested_code,
+    }, status=status.HTTP_201_CREATED)
 
 @api_view(['POST'])
 @authentication_classes([])
