@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Paperclip, Smile, Send, Check, CheckCheck, Trash2, Phone, Video, MoreVertical, Search, X as XIcon, ChevronDown, Mic, Megaphone, Download, CalendarDays, Clock, AlertTriangle, UserX } from "lucide-react";
+import { Paperclip, Smile, Send, Check, CheckCheck, Trash2, Phone, Video, MoreVertical, Search, X as XIcon, ChevronDown, Mic, Megaphone, Download, CalendarDays, Clock, AlertTriangle, UserX, Globe } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import {
   API_BASE_URL,
   LEGACY_SESSION_KEY,
@@ -9,6 +10,8 @@ import {
   TEACHER_ATTENDANCE_PREFIX,
   UI_THEME_KEY,
 } from "./appConstants";
+import { setLanguage } from "./i18n";
+import { SUPPORTED_LANGUAGES } from "./i18n/translations";
 import RichText from "./components/RichText";
 
 // Shared popup/modal animation primitive used app-wide: a slow slide-up +
@@ -2602,6 +2605,70 @@ export function MeetingLinkField({ value, onChange, disabled = false }) {
           ? "That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx)."
           : "Click \"Start a Meeting\", then paste the room link Google gives you to invite everyone."}
       </small>
+    </div>
+  );
+}
+
+// Language switcher icon used on every dashboard (student, teacher,
+// admin/accountant, proprietor). Self-contained: owns its own open/close
+// state and persists the choice itself via setLanguage() (see ./i18n), so
+// every call site just drops in <LanguageSwitcher /> wherever that shell's
+// other topbar/sidebar icon buttons live. className lets each shell match
+// its own icon-button styling (e.g. "topbar-icon-btn" on the admin topbar,
+// "ts-side-action" in the teacher sidebar); it always keeps the dedicated
+// "lang-switcher-btn" class too so styles.css can target it on its own.
+export function LanguageSwitcher({ className = "", menuAlign = "down" }) {
+  const { i18n } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleOutside = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [open]);
+
+  const current = SUPPORTED_LANGUAGES.find((item) => item.code === i18n.language) || SUPPORTED_LANGUAGES[0];
+
+  const handleSelect = (code) => {
+    setLanguage(code);
+    setOpen(false);
+  };
+
+  return (
+    <div className="lang-switcher" ref={wrapRef}>
+      <button
+        type="button"
+        className={`lang-switcher-btn ${className}`.trim()}
+        onClick={() => setOpen((prev) => !prev)}
+        aria-label="Change language"
+        aria-haspopup="true"
+        aria-expanded={open}
+        title="Change language"
+      >
+        <Globe size={16} strokeWidth={1.8} aria-hidden="true" />
+        <span className="lang-switcher-current">{current.code.toUpperCase()}</span>
+      </button>
+      {open ? (
+        <div className={`lang-switcher-menu${menuAlign === "up" ? " align-up" : ""}`} role="menu">
+          {SUPPORTED_LANGUAGES.map((item) => (
+            <button
+              key={item.code}
+              type="button"
+              role="menuitem"
+              className={`lang-switcher-option${item.code === current.code ? " active" : ""}`}
+              onClick={() => handleSelect(item.code)}
+            >
+              {item.nativeLabel}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

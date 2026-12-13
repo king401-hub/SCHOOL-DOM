@@ -1,4 +1,5 @@
 ﻿import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   LayoutDashboard, TrendingUp, DollarSign, Receipt, CalendarCheck,
   Briefcase, UserCheck, GraduationCap, Users, CreditCard, FileText,
@@ -111,6 +112,7 @@ import {
   TermCountdownWidget,
   TopbarClock,
   describeReceiptOutcome,
+  LanguageSwitcher,
 } from "./AppShared";
 import { TeacherExamManager, TeacherExamBuilder, TeacherPastExamsPanel, ClassMessageComposer, TheoryGradingPanel } from "./TeacherExamPanels";
 import { getLastActiveExamId, clearLastActiveExamId } from "./examBuilderDraft";
@@ -755,6 +757,7 @@ function StudentDashboard({
   themePreference,
   onThemeChange,
 }) {
+  const { t } = useTranslation();
   const dashboardData = data || {};
   const attendance = dashboardData.attendance || {};
   const school = resolveSchoolBrand(dashboardData.school, session?.school, session);
@@ -1031,7 +1034,7 @@ function StudentDashboard({
       <aside className="student-sidebar">
         <div className="student-sidebar-head">
           <div className="student-sidebar-head-row">
-            <span>Student Workspace</span>
+            <span>{t("Student Workspace")}</span>
             {onThemeChange ? (
               <button
                 type="button"
@@ -1043,6 +1046,7 @@ function StudentDashboard({
                 <ThemeModeIcon mode={themePreference} className="inline-icon" />
               </button>
             ) : null}
+            <LanguageSwitcher className="student-sidebar-theme-btn" />
           </div>
           <strong>{studentName}</strong>
           <small>{student.class_name || groupLabels.unassigned} - {activityRoleLabel || school?.name || "SchoolDom"}</small>
@@ -1055,7 +1059,7 @@ function StudentDashboard({
             onClick={() => { go("/dashboard"); setNavOpen(false); }}
           >
             <DashboardIcon name="home" className="inline-icon" />
-            <span>Dashboard</span>
+            <span>{t("Dashboard")}</span>
           </button>
           {nonK12School ? (
             <button
@@ -1064,7 +1068,7 @@ function StudentDashboard({
               onClick={() => { go("/attendance"); setNavOpen(false); }}
             >
               <DashboardIcon name="attendance" className="inline-icon" />
-              <span>Attendance</span>
+              <span>{t("Attendance")}</span>
             </button>
           ) : null}
           <button
@@ -1073,7 +1077,7 @@ function StudentDashboard({
             onClick={() => { go("/fees"); setNavOpen(false); }}
           >
             <DashboardIcon name="money" className="inline-icon" />
-            <span>School Fees</span>
+            <span>{t("School Fees")}</span>
           </button>
           <button
             className="student-nav-item"
@@ -1081,7 +1085,7 @@ function StudentDashboard({
             onClick={() => { go("/id-card"); setNavOpen(false); }}
           >
             <DashboardIcon name="id" className="inline-icon" />
-            <span>ID Card</span>
+            <span>{t("ID Card")}</span>
             {idCard.is_new ? <strong className="student-pill notification-badge">New</strong> : null}
           </button>
           <button
@@ -1090,7 +1094,7 @@ function StudentDashboard({
             onClick={() => { go("/quizzes"); setNavOpen(false); }}
           >
             <DashboardIcon name="exam" className="inline-icon" />
-            <span>Assessment</span>
+            <span>{t("Assessment")}</span>
           </button>
           <button
             className="student-nav-item"
@@ -1098,7 +1102,7 @@ function StudentDashboard({
             onClick={() => { go("/exams"); setNavOpen(false); }}
           >
             <DashboardIcon name="calendar" className="inline-icon" />
-            <span>Exams</span>
+            <span>{t("Exams")}</span>
           </button>
           <button
             className="student-nav-item"
@@ -1106,7 +1110,7 @@ function StudentDashboard({
             onClick={() => { go("/academic-planning"); setNavOpen(false); }}
           >
             <DashboardIcon name="planning" className="inline-icon" />
-            <span>Scheme</span>
+            <span>{t("Scheme")}</span>
           </button>
           <button
             className="student-nav-item"
@@ -1114,7 +1118,7 @@ function StudentDashboard({
             onClick={() => { go("/timetable"); setNavOpen(false); }}
           >
             <DashboardIcon name="clock" className="inline-icon" />
-            <span>Timetable</span>
+            <span>{t("Timetable")}</span>
           </button>
           <button
             className="student-nav-item"
@@ -1122,7 +1126,7 @@ function StudentDashboard({
             onClick={() => { go("/messages"); setNavOpen(false); }}
           >
             <BellIcon className="inline-icon" />
-            <span>Messages</span>
+            <span>{t("Messages")}</span>
             {unreadInbox > 0 ? <strong className="student-pill notification-badge">{unreadInbox > 99 ? "99+" : unreadInbox}</strong> : null}
           </button>
           <button
@@ -1131,7 +1135,7 @@ function StudentDashboard({
             onClick={() => { go("/results"); setNavOpen(false); }}
           >
             <DashboardIcon name="results" className="inline-icon" />
-            <span>Results</span>
+            <span>{t("Results")}</span>
           </button>
         </nav>
         <div className="student-sidebar-footer">
@@ -1153,7 +1157,7 @@ function StudentDashboard({
           </button>
           {onSignOut ? (
             <button className="student-sidebar-signout" type="button" onClick={onSignOut}>
-              Sign out
+              {t("Sign out")}
             </button>
           ) : null}
         </div>
@@ -1174,7 +1178,7 @@ function StudentDashboard({
                 <span />
               </span>
             </button>
-            <p className="topbar-kicker">Student Workspace</p>
+            <p className="topbar-kicker">{t("Student Workspace")}</p>
           </div>
             <div className="student-user-chip">
               <div className="student-user-meta">
@@ -1184,7 +1188,7 @@ function StudentDashboard({
             </div>
             <div className="student-topbar-actions">
               <CurrentTermBadge session={session} />
-              <span className="student-status-pill">Dashboard</span>
+              <span className="student-status-pill">{t("Dashboard")}</span>
               {onThemeChange ? (
                 <button
                   type="button"
@@ -1196,6 +1200,7 @@ function StudentDashboard({
                   <ThemeModeIcon mode={themePreference} className="inline-icon" />
                 </button>
               ) : null}
+              <LanguageSwitcher className="student-topbar-theme-btn" />
             </div>
         </div>
 
@@ -1567,6 +1572,7 @@ function StudentDashboard({
 }
 
 function StudentPageShell({ session, student, currentPath, onNavigate, pageKicker, pageTitle, children, themePreference, onThemeChange }) {
+  const { t } = useTranslation();
   const [navOpen, setNavOpen] = useState(false);
   // See body.student-nav-open in styles.css.
   useEffect(() => {
@@ -1599,7 +1605,7 @@ function StudentPageShell({ session, student, currentPath, onNavigate, pageKicke
           <div className="student-sidebar-head">
             <div className="student-brand-info">
               <strong>{schoolName}</strong>
-              <span>Student Portal</span>
+              <span>{t("Student Portal")}</span>
             </div>
             <div className="student-sidebar-head-actions">
               {onThemeChange ? (
@@ -1613,6 +1619,7 @@ function StudentPageShell({ session, student, currentPath, onNavigate, pageKicke
                   <ThemeModeIcon mode={themePreference} className="inline-icon" />
                 </button>
               ) : null}
+              <LanguageSwitcher className="student-sidebar-theme-btn" />
               <button type="button" className="sidebar-close-btn" onClick={() => setNavOpen(false)} aria-label="Close menu">
                 <X size={18} />
               </button>
@@ -1621,39 +1628,39 @@ function StudentPageShell({ session, student, currentPath, onNavigate, pageKicke
 
           <SidebarSearch items={studentSearchItems} onSelect={(item) => go(item.id)} placeholder="Search pages..." />
 
-          <div className="student-nav-group-label">Navigation</div>
+          <div className="student-nav-group-label">{t("Navigation")}</div>
           <nav className="student-nav">
             <button type="button" className={`student-nav-item${currentPath === "/dashboard" ? " active" : ""}`} onClick={() => go("/dashboard")}>
-              <LayoutDashboard size={17} strokeWidth={1.8} /><span>Dashboard</span>
+              <LayoutDashboard size={17} strokeWidth={1.8} /><span>{t("Dashboard")}</span>
             </button>
             {nonK12Shell ? (
               <button type="button" className={`student-nav-item${currentPath === "/attendance" ? " active" : ""}`} onClick={() => go("/attendance")}>
-                <CalendarCheck size={17} strokeWidth={1.8} /><span>Attendance</span>
+                <CalendarCheck size={17} strokeWidth={1.8} /><span>{t("Attendance")}</span>
               </button>
             ) : null}
             <button type="button" className={`student-nav-item${currentPath === "/fees" ? " active" : ""}`} onClick={() => go("/fees")}>
-              <DollarSign size={17} strokeWidth={1.8} /><span>School Fees</span>
+              <DollarSign size={17} strokeWidth={1.8} /><span>{t("School Fees")}</span>
             </button>
             <button type="button" className={`student-nav-item${currentPath === "/id-card" ? " active" : ""}`} onClick={() => go("/id-card")}>
-              <CreditCard size={17} strokeWidth={1.8} /><span>ID Card</span>
+              <CreditCard size={17} strokeWidth={1.8} /><span>{t("ID Card")}</span>
             </button>
             <button type="button" className={`student-nav-item${currentPath === "/quizzes" ? " active" : ""}`} onClick={() => go("/quizzes")}>
-              <FileCheck size={17} strokeWidth={1.8} /><span>Assessment</span>
+              <FileCheck size={17} strokeWidth={1.8} /><span>{t("Assessment")}</span>
             </button>
             <button type="button" className={`student-nav-item${currentPath === "/exams" ? " active" : ""}`} onClick={() => go("/exams")}>
-              <FileText size={17} strokeWidth={1.8} /><span>Exams</span>
+              <FileText size={17} strokeWidth={1.8} /><span>{t("Exams")}</span>
             </button>
             <button type="button" className={`student-nav-item${currentPath === "/academic-planning" ? " active" : ""}`} onClick={() => go("/academic-planning")}>
-              <BookOpen size={17} strokeWidth={1.8} /><span>Scheme</span>
+              <BookOpen size={17} strokeWidth={1.8} /><span>{t("Scheme")}</span>
             </button>
             <button type="button" className={`student-nav-item${currentPath === "/timetable" ? " active" : ""}`} onClick={() => go("/timetable")}>
-              <CalendarClock size={17} strokeWidth={1.8} /><span>Timetable</span>
+              <CalendarClock size={17} strokeWidth={1.8} /><span>{t("Timetable")}</span>
             </button>
             <button type="button" className={`student-nav-item${currentPath === "/messages" ? " active" : ""}`} onClick={() => go("/messages")}>
-              <MessageSquare size={17} strokeWidth={1.8} /><span>Messages</span>
+              <MessageSquare size={17} strokeWidth={1.8} /><span>{t("Messages")}</span>
             </button>
             <button type="button" className={`student-nav-item${currentPath === "/results" ? " active" : ""}`} onClick={() => go("/results")}>
-              <BarChart2 size={17} strokeWidth={1.8} /><span>Results</span>
+              <BarChart2 size={17} strokeWidth={1.8} /><span>{t("Results")}</span>
             </button>
           </nav>
 
@@ -1674,11 +1681,11 @@ function StudentPageShell({ session, student, currentPath, onNavigate, pageKicke
               <button type="button" className="student-menu-toggle" onClick={() => setNavOpen(!navOpen)} aria-label="Toggle navigation menu">
                 <Menu size={20} />
               </button>
-              <p className="topbar-kicker">{pageKicker || "Student Workspace"}</p>
+              <p className="topbar-kicker">{t(pageKicker || "Student Workspace")}</p>
             </div>
             <div className="student-topbar-actions">
               <CurrentTermBadge session={session} />
-              {pageTitle ? <span className="student-status-pill">{pageTitle}</span> : null}
+              {pageTitle ? <span className="student-status-pill">{t(pageTitle)}</span> : null}
               {onThemeChange ? (
                 <button
                   type="button"
@@ -1690,6 +1697,7 @@ function StudentPageShell({ session, student, currentPath, onNavigate, pageKicke
                   <ThemeModeIcon mode={themePreference} className="inline-icon" />
                 </button>
               ) : null}
+              <LanguageSwitcher className="student-topbar-theme-btn" />
             </div>
           </div>
           {children}
@@ -7205,6 +7213,7 @@ const ACCOUNTANT_NAV_SECTIONS = [
 ];
 
 function AdminShell({ session, currentPath, onNavigate, onSignOut, themePreference, onThemeChange, onSessionUpdate }) {
+  const { t } = useTranslation();
   const isAccountant = session?.user?.role === "accountant";
   const visibleRoutes = isAccountant ? ACCOUNTANT_ROUTES : ADMIN_ROUTES;
   const visibleRouteSet = useMemo(
@@ -10138,7 +10147,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
             <span className="nav-item-icon">
               {IconComp ? <IconComp size={17} strokeWidth={1.8} /> : null}
             </span>
-            <span className="nav-item-label">{route.label}</span>
+            <span className="nav-item-label">{t(route.label)}</span>
             {hasUnreadMessages ? (
               <strong className="nav-badge">{unreadInboxCount > 99 ? "99+" : unreadInboxCount}</strong>
             ) : null}
@@ -10160,7 +10169,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
                     <span className="nav-item-icon">
                       {ChildIcon ? <ChildIcon size={15} strokeWidth={1.8} /> : null}
                     </span>
-                    <span className="nav-item-label">{child.label}</span>
+                    <span className="nav-item-label">{t(child.label)}</span>
                     {child.path === "/messages" && unreadInboxCount > 0 ? (
                       <strong className="nav-badge">{unreadInboxCount > 99 ? "99+" : unreadInboxCount}</strong>
                     ) : null}
@@ -10182,7 +10191,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
         <span className="nav-item-icon">
           {IconComp ? <IconComp size={17} strokeWidth={1.8} /> : null}
         </span>
-        <span className="nav-item-label">{route.label}</span>
+        <span className="nav-item-label">{t(route.label)}</span>
         {route.path === "/messages" && unreadInboxCount > 0 ? (
           <strong className="nav-badge">{unreadInboxCount > 99 ? "99+" : unreadInboxCount}</strong>
         ) : null}
@@ -10207,7 +10216,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
             const hideLabel = routes.length === 1 && routes[0].label === label;
             return (
               <div key={label} className="nav-section">
-                {!hideLabel ? <p className="nav-section-label">{label}</p> : null}
+                {!hideLabel ? <p className="nav-section-label">{t(label)}</p> : null}
                 {routes.map((route) => renderNavRoute(route))}
               </div>
             );
@@ -10248,7 +10257,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
             </button>
             <div className="topbar-title-block">
               <p className="topbar-kicker">SchoolDom Platform</p>
-              <h2 className="topbar-title">{currentPageTitle}</h2>
+              <h2 className="topbar-title">{t(currentPageTitle)}</h2>
             </div>
           </div>
           <div className="topbar-actions">
@@ -10257,6 +10266,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
             <Suspense fallback={null}>
               <BranchSwitcher session={session} />
             </Suspense>
+            <LanguageSwitcher className="topbar-icon-btn" />
             <button
               type="button"
               className="topbar-icon-btn theme-toggle-btn"
@@ -10817,6 +10827,7 @@ function ParentWorkspace({ session, data, onRefresh, onSignOut, isRefreshing, on
 }
 
 function ParentDashboard({ session, data, onRefresh, onSignOut, isRefreshing, onNavigate }) {
+  const { t } = useTranslation();
   const dashData = data || {};
   const parent = dashData.parent || {};
   const virtualAccount = dashData.virtual_account || null;
@@ -10869,7 +10880,7 @@ function ParentDashboard({ session, data, onRefresh, onSignOut, isRefreshing, on
     <div className={`student-shell ${navOpen ? "nav-open" : ""}`}>
       <aside className="student-sidebar">
         <div className="student-sidebar-head">
-          <span>Parent Portal</span>
+          <span>{t("Parent Portal")}</span>
           <strong>{parentName}</strong>
           <small>{parent.email || session?.user?.email || "Parent"}</small>
         </div>
@@ -10881,7 +10892,7 @@ function ParentDashboard({ session, data, onRefresh, onSignOut, isRefreshing, on
             onClick={() => go("dashboard")}
           >
             <DashboardIcon name="home" className="inline-icon" />
-            <span>Dashboard</span>
+            <span>{t("Dashboard")}</span>
           </button>
           <button
             type="button"
@@ -10889,7 +10900,7 @@ function ParentDashboard({ session, data, onRefresh, onSignOut, isRefreshing, on
             onClick={() => go("fees")}
           >
             <DashboardIcon name="money" className="inline-icon" />
-            <span>School Fees</span>
+            <span>{t("School Fees")}</span>
           </button>
           <button
             type="button"
@@ -10897,7 +10908,7 @@ function ParentDashboard({ session, data, onRefresh, onSignOut, isRefreshing, on
             onClick={() => go("payments")}
           >
             <DashboardIcon name="results" className="inline-icon" />
-            <span>Payment History</span>
+            <span>{t("Payment History")}</span>
           </button>
         </nav>
         <div className="student-sidebar-footer">
@@ -10909,7 +10920,7 @@ function ParentDashboard({ session, data, onRefresh, onSignOut, isRefreshing, on
             </div>
           </div>
           {onSignOut ? (
-            <button className="student-sidebar-signout" type="button" onClick={onSignOut}>Sign out</button>
+            <button className="student-sidebar-signout" type="button" onClick={onSignOut}>{t("Sign out")}</button>
           ) : null}
         </div>
       </aside>
@@ -10941,8 +10952,9 @@ function ParentDashboard({ session, data, onRefresh, onSignOut, isRefreshing, on
           </div>
           <div className="dashboard-actions">
             <CurrentTermBadge session={session} />
+            <LanguageSwitcher />
             <button type="button" onClick={onRefresh} disabled={isRefreshing}>
-              {isRefreshing ? <><Spinner size={12} /> Refreshing...</> : "Refresh"}
+              {isRefreshing ? <><Spinner size={12} /> Refreshing...</> : t("Refresh")}
             </button>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { MetricCard, ScreenState, Spinner, requestJson, resolveSchoolBrand } from "./AppShared";
+import { LanguageSwitcher, MetricCard, ScreenState, Spinner, requestJson, resolveSchoolBrand } from "./AppShared";
 
 const NAV_ITEMS = [
   { key: "overview", label: "Overview" },
@@ -414,6 +414,7 @@ export function ProprietorShell({ session, onSignOut }) {
             <p>{session?.user?.full_name || session?.user?.email} - Proprietor/Director</p>
           </div>
           <div className="dashboard-actions">
+            <LanguageSwitcher />
             <button type="button" onClick={loadOverview} disabled={overviewLoading}>
               {overviewLoading ? <><Spinner size={14} /> Refreshing...</> : "Refresh"}
             </button>

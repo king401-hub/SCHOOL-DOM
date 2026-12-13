@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { detectLanguageFromIp } from "./i18n";
 import "./styles.css";
 import "./teacher/teacher-studio.css";
 import "./teacher/teacher-shell.css";
@@ -54,3 +55,5 @@ ReactDOM.createRoot(rootElement).render(
     <App />
   </React.StrictMode>
 );
+
+detectLanguageFromIp();

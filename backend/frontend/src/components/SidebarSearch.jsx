@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 /**
  * Reusable "jump to page" search box for a role's sidebar.
@@ -12,6 +13,7 @@ import { Search, X } from "lucide-react";
  * Item shape: { id, label, section, group?, keywords?: string[], icon?: Component }
  */
 export default function SidebarSearch({ items, onSelect, placeholder = "Search pages...", renderIcon }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
@@ -93,7 +95,7 @@ export default function SidebarSearch({ items, onSelect, placeholder = "Search p
           ref={inputRef}
           type="search"
           className="sidebar-search-input"
-          placeholder={placeholder}
+          placeholder={t(placeholder)}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -101,7 +103,7 @@ export default function SidebarSearch({ items, onSelect, placeholder = "Search p
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
-          aria-label={placeholder}
+          aria-label={t(placeholder)}
         />
         {query ? (
           <button
@@ -124,7 +126,7 @@ export default function SidebarSearch({ items, onSelect, placeholder = "Search p
           ) : (
             groups.map((group) => (
               <div key={group.section} className="sidebar-search-group">
-                <p className="sidebar-search-group-label">{group.section}</p>
+                <p className="sidebar-search-group-label">{t(group.section)}</p>
                 {group.items.map((item) => {
                   const flatIndex = flatResults.indexOf(item);
                   const Icon = item.icon;
@@ -143,8 +145,8 @@ export default function SidebarSearch({ items, onSelect, placeholder = "Search p
                       ) : Icon ? (
                         <Icon size={15} strokeWidth={1.8} className="sidebar-search-result-icon" />
                       ) : null}
-                      <span className="sidebar-search-result-label">{item.label}</span>
-                      {item.group ? <span className="sidebar-search-result-group">{item.group}</span> : null}
+                      <span className="sidebar-search-result-label">{t(item.label)}</span>
+                      {item.group ? <span className="sidebar-search-result-group">{t(item.group)}</span> : null}
                     </button>
                   );
                 })}

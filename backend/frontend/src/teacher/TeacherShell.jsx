@@ -3,7 +3,8 @@
 // data and handlers stay in TeacherWorkspace (App.jsx).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, LogOut, Menu, Moon, Search, Sun, X } from "lucide-react";
-import { CurrentTermBadge } from "../AppShared";
+import { useTranslation } from "react-i18next";
+import { CurrentTermBadge, LanguageSwitcher } from "../AppShared";
 import CommandPalette from "./CommandPalette";
 import { Avatar, Kbd, useHotkey, useMeasuredElement } from "./TeacherKit";
 
@@ -33,6 +34,7 @@ export default function TeacherShell({
   paletteActions = [],
   children,
 }) {
+  const { t } = useTranslation();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [markerRef, marker] = useMeasuredElement();
@@ -132,7 +134,7 @@ export default function TeacherShell({
           />
           {sections.map((section) => (
             <div className="ts-side-group" key={section.label}>
-              <p className="ts-side-heading">{section.label}</p>
+              <p className="ts-side-heading">{t(section.label)}</p>
               {section.items.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.key;
@@ -147,7 +149,7 @@ export default function TeacherShell({
                     onClick={() => onSelectTab(item.key)}
                   >
                     <Icon size={18} strokeWidth={active ? 2.1 : 1.8} aria-hidden="true" />
-                    <span>{item.label}</span>
+                    <span>{t(item.label)}</span>
                     {badge ? <em className="ts-side-badge">{badge > 99 ? "99+" : badge}</em> : null}
                   </button>
                 );
@@ -161,7 +163,7 @@ export default function TeacherShell({
                 return (
                   <button key={item.id} type="button" className="ts-side-item" onClick={item.onSelect}>
                     <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
-                    <span>{item.label}</span>
+                    <span>{t(item.label)}</span>
                     <ChevronRight size={14} className="ts-side-go" aria-hidden="true" />
                   </button>
                 );
@@ -189,6 +191,7 @@ export default function TeacherShell({
               {isDark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
               <span>{isDark ? "Light" : "Dark"}</span>
             </button>
+            <LanguageSwitcher menuAlign="up" />
             {onSignOut ? (
               <button type="button" className="ts-side-action is-quiet" onClick={onSignOut}>
                 <LogOut size={16} aria-hidden="true" />
@@ -214,9 +217,9 @@ export default function TeacherShell({
             <Menu size={20} aria-hidden="true" />
           </button>
           <nav className="ts-crumbs" aria-label="Breadcrumb">
-            <span>{pageKicker}</span>
+            <span>{t(pageKicker)}</span>
             <ChevronRight size={14} aria-hidden="true" />
-            <strong aria-current="page">{tabTitle}</strong>
+            <strong aria-current="page">{t(tabTitle)}</strong>
           </nav>
           <div className="ts-topbar__spacer" />
           <button type="button" className="ts-search-pill" onClick={openPalette} aria-label="Search or jump to a page">

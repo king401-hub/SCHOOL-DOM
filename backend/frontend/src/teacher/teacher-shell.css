@@ -330,8 +330,9 @@ body.ts-on .teacher-dashboard-page .dashboard-shell {
 .ts-side-me span { min-width: 0; display: grid; }
 .ts-side-me strong { color: var(--ts-side-strong); font: 700 0.86rem/1.25 var(--ts-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ts-side-me small { font: 600 0.72rem/1.3 var(--ts-font); opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ts-side-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
-.ts-side-action {
+.ts-side-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.ts-side-action,
+.ts-side-actions .lang-switcher-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -344,10 +345,14 @@ body.ts-on .teacher-dashboard-page .dashboard-shell {
   font: 650 0.76rem/1.2 var(--ts-font);
   cursor: pointer;
   transition: background var(--ts-fast) linear, color var(--ts-fast) linear;
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.ts-side-action:hover { background: rgba(255, 255, 255, 0.11); color: #fff; }
+.ts-side-action:hover,
+.ts-side-actions .lang-switcher-btn:hover { background: rgba(255, 255, 255, 0.11); color: #fff; }
 .ts-side-action.is-quiet:hover { background: rgba(244, 63, 94, 0.18); color: #fecdd3; }
-.ts-side-action:only-child { grid-column: 1 / -1; }
+.ts-side-action:only-child { flex-basis: 100%; }
+.ts-side-actions .lang-switcher { flex: 1 1 auto; min-width: 0; }
 
 /* main column + top bar */
 
