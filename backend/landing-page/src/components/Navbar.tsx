@@ -34,9 +34,10 @@ function ThemeToggle() {
 
 interface NavbarProps {
   onSignIn: () => void;
+  onDevelopers: () => void;
 }
 
-export default function Navbar({ onSignIn }: NavbarProps) {
+export default function Navbar({ onSignIn, onDevelopers }: NavbarProps) {
   const { t } = useTranslation();
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -56,6 +57,7 @@ export default function Navbar({ onSignIn }: NavbarProps) {
         { label: t('nav.faq'), href: '/#/faq' },
         { label: t('nav.contact'), href: '/#/contact' },
         { label: t('nav.about'), href: '#' },
+        { label: t('nav.developers'), href: '#', onClick: onDevelopers },
       ]
     },
   ];
@@ -149,10 +151,17 @@ export default function Navbar({ onSignIn }: NavbarProps) {
                           className="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-44 rounded-2xl overflow-hidden shadow-xl z-50 sd-panel"
                         >
                           {link.children.map(c => (
-                            <a key={c.label} href={c.href}
-                              className="block px-4 py-3 text-sm text-[var(--c-muted)] hover:text-[var(--c-ink)] hover:bg-[var(--c-ink)]/5 transition-all">
-                              {c.label}
-                            </a>
+                            c.onClick ? (
+                              <button key={c.label} onClick={c.onClick}
+                                className="block w-full text-left px-4 py-3 text-sm text-[var(--c-muted)] hover:text-[var(--c-ink)] hover:bg-[var(--c-ink)]/5 transition-all cursor-pointer">
+                                {c.label}
+                              </button>
+                            ) : (
+                              <a key={c.label} href={c.href}
+                                className="block px-4 py-3 text-sm text-[var(--c-muted)] hover:text-[var(--c-ink)] hover:bg-[var(--c-ink)]/5 transition-all">
+                                {c.label}
+                              </a>
+                            )
                           ))}
                         </motion.div>
                       )}
@@ -222,6 +231,10 @@ export default function Navbar({ onSignIn }: NavbarProps) {
               ))}
               <a href="/#/faq" className="block px-4 py-3 rounded-xl text-sm font-medium text-[var(--c-muted)] hover:text-[var(--c-ink)] hover:bg-[var(--c-ink)]/5 transition-all">{t('nav.faq')}</a>
               <a href="/#/contact" className="block px-4 py-3 rounded-xl text-sm font-medium text-[var(--c-muted)] hover:text-[var(--c-ink)] hover:bg-[var(--c-ink)]/5 transition-all">{t('nav.contact')}</a>
+              <button onClick={() => { setMobileOpen(false); onDevelopers(); }}
+                className="w-full text-left px-4 py-3 rounded-xl text-sm font-medium text-[var(--c-muted)] hover:text-[var(--c-ink)] hover:bg-[var(--c-ink)]/5 transition-all cursor-pointer">
+                {t('nav.developers')}
+              </button>
             </div>
             <div className="p-4 border-t border-[var(--c-ink)]/8 space-y-2">
               <a href="/#/signup" className="w-full btn-primary text-sm py-2.5 justify-center">{t('nav.getStarted')}</a>

@@ -125,6 +125,18 @@ export default function App() {
     setTimeout(() => { window.location.href = `${ADMIN_APP_URL}signin`; }, 420);
   };
 
+  // Developers leaves this app too, landing on the SchoolGate Developer
+  // Portal (its own sign up/sign in, not a school-admin login) inside the
+  // same deployed admin app - same hard-navigation treatment as Sign In.
+  const handleDevelopers = () => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      window.location.href = `${ADMIN_APP_URL}developer`;
+      return;
+    }
+    setExiting(true);
+    setTimeout(() => { window.location.href = `${ADMIN_APP_URL}developer`; }, 420);
+  };
+
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const lenis = new Lenis({ duration: 1.1, easing: t => 1 - Math.pow(1 - t, 3) });
@@ -149,7 +161,7 @@ export default function App() {
       >
         <SkipToContent />
         <AmbientField />
-        <Navbar onSignIn={handleSignIn} />
+        <Navbar onSignIn={handleSignIn} onDevelopers={handleDevelopers} />
 
         <AnimatedMain />
 
