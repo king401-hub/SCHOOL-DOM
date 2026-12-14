@@ -831,30 +831,30 @@ function StudentDashboard({
   const activityStars = student.extra_curricular_activity_star_label || (student.extra_curricular_activity_stars ? `${student.extra_curricular_activity_stars} stars` : "");
   const activityRoleLabel = activityRole ? `${activityRole}${activityStars ? ` - ${activityStars}` : ""}` : "";
   const profileRows = [
-    ["Full Name", studentName],
-    ["Student ID", student.student_id || student.admission_number],
+    [t("Full Name"), studentName],
+    [t("Student ID"), student.student_id || student.admission_number],
     [groupLabels.singular, student.class_name],
-    ["Term", currentTerm],
-    ["Email", student.email],
-    ["Phone", student.phone],
-    ["Gender", genderDisplay(student.gender)],
-    ["Date of Birth", idCardDate(student.date_of_birth)],
-    ["Admission Date", idCardDate(student.admission_date)],
-    ["State of Origin", student.state_of_origin],
-    ["Local Government", student.local_government],
-    ["Student Type", student.student_type],
-    ...(nonK12School ? [] : [["Activity Role", activityRole], ["Activity Stars", activityStars]]),
-    ["Blood Group", student.blood_group],
-    ["Disability", student.disability],
-    ["Guardian Name", student.guardian_name],
-    ["Guardian Phone", student.guardian_phone],
-    ["Guardian Email", student.guardian_email],
-    ["Guardian Relation", student.guardian_relation],
-    ["Second Guardian Name", student.second_guardian_name],
-    ["Second Guardian Phone", student.second_guardian_phone],
-    ["Second Guardian Email", student.second_guardian_email],
-    ["Second Guardian Relation", student.second_guardian_relation],
-    ["Home Address", student.home_address],
+    [t("Term"), currentTerm],
+    [t("Email"), student.email],
+    [t("Phone"), student.phone],
+    [t("Gender"), genderDisplay(student.gender)],
+    [t("Date of Birth"), idCardDate(student.date_of_birth)],
+    [t("Admission Date"), idCardDate(student.admission_date)],
+    [t("State of Origin"), student.state_of_origin],
+    [t("Local Government"), student.local_government],
+    [t("Student Type"), student.student_type],
+    ...(nonK12School ? [] : [[t("Activity Role"), activityRole], [t("Activity Stars"), activityStars]]),
+    [t("Blood Group"), student.blood_group],
+    [t("Disability"), student.disability],
+    [t("Guardian Name"), student.guardian_name],
+    [t("Guardian Phone"), student.guardian_phone],
+    [t("Guardian Email"), student.guardian_email],
+    [t("Guardian Relation"), student.guardian_relation],
+    [t("Second Guardian Name"), student.second_guardian_name],
+    [t("Second Guardian Phone"), student.second_guardian_phone],
+    [t("Second Guardian Email"), student.second_guardian_email],
+    [t("Second Guardian Relation"), student.second_guardian_relation],
+    [t("Home Address"), student.home_address],
   ];
   const unreadInbox = Number(dashboardData.metrics?.unread_inbox ?? 0);
 
@@ -1207,7 +1207,7 @@ function StudentDashboard({
 
         <section className="student-hero">
           <div>
-            <p className="student-hero-kicker">Welcome back</p>
+            <p className="student-hero-kicker">{t("Welcome back")}</p>
             <h1>
               {studentName}
             </h1>
@@ -1219,7 +1219,7 @@ function StudentDashboard({
           </div>
           <div className="student-hero-actions">
             <span className={`student-status-pill status-${attendance.today?.status || "unmarked"}`}>
-              {attendance.today ? `Marked ${attendance.today.status}` : nonK12School ? "Scan QR attendance" : "Attendance not marked"}
+              {attendance.today ? `Marked ${attendance.today.status}` : nonK12School ? t("Scan QR attendance") : t("Attendance not marked")}
             </span>
             {nonK12School ? (
               <button
@@ -1227,7 +1227,7 @@ function StudentDashboard({
                 className="student-link-btn"
                 onClick={() => onNavigate?.("/attendance")}
               >
-                Mark attendance
+                {t("Mark attendance")}
               </button>
             ) : null}
             <button
@@ -1235,7 +1235,7 @@ function StudentDashboard({
               className="student-primary-btn"
               onClick={() => onNavigate?.("/exams")}
             >
-              Open exams
+              {t("Open exams")}
             </button>
           </div>
         </section>
@@ -1247,9 +1247,9 @@ function StudentDashboard({
         <section className="student-stats-grid student-dashboard-stats">
           {statCards.map((card) => (
             <article key={card.key} className={`student-card tone-${card.tone}`}>
-              <span className="student-card-label">{card.label}</span>
+              <span className="student-card-label">{t(card.label)}</span>
               <strong className="student-card-value">{card.value}</strong>
-              <span className="student-card-detail">{card.detail}</span>
+              <span className="student-card-detail">{t(card.detail)}</span>
             </article>
           ))}
         </section>
@@ -1258,39 +1258,39 @@ function StudentDashboard({
           <section className="student-panel">
             <div className="student-panel-head">
               <div>
-                <h3>School Fees</h3>
-                <p className="student-panel-sub">Expected amount, payments received, and balance due.</p>
+                <h3>{t("School Fees")}</h3>
+                <p className="student-panel-sub">{t("Expected amount, payments received, and balance due.")}</p>
               </div>
               <button className="student-link-btn" type="button" onClick={() => go("/fees")}>
-                Open fees
+                {t("Open fees")}
               </button>
             </div>
             <div className="student-fee-mini-grid">
               <article className="student-card tone-blue">
-                <span className="student-card-label">Expected to Pay</span>
+                <span className="student-card-label">{t("Expected to Pay")}</span>
                 <strong className="student-card-value">{formatFeeAmount(expectedFees)}</strong>
-                <span className="student-card-detail">{fees.length ? `${fees.length} assigned fee${fees.length === 1 ? "" : "s"}` : "No fees assigned"}</span>
+                <span className="student-card-detail">{fees.length ? `${fees.length} assigned fee${fees.length === 1 ? "" : "s"}` : t("No fees assigned")}</span>
               </article>
               <article className="student-card tone-emerald">
-                <span className="student-card-label">Amount Paid</span>
+                <span className="student-card-label">{t("Amount Paid")}</span>
                 <strong className="student-card-value">{formatFeeAmount(paidFees)}</strong>
-                <span className="student-card-detail">Confirmed by school finance</span>
+                <span className="student-card-detail">{t("Confirmed by school finance")}</span>
               </article>
               <article className="student-card tone-amber">
-                <span className="student-card-label">Amount Left</span>
+                <span className="student-card-label">{t("Amount Left")}</span>
                 <strong className="student-card-value">{formatFeeAmount(remainingFees)}</strong>
-                <span className="student-card-detail">{remainingFees > 0 ? "Outstanding balance" : "Fully paid"}</span>
+                <span className="student-card-detail">{remainingFees > 0 ? t("Outstanding balance") : t("Fully paid")}</span>
               </article>
               {overpaymentBalance > 0 ? (
                 <article className="student-card tone-indigo">
-                  <span className="student-card-label">Overpayment</span>
+                  <span className="student-card-label">{t("Overpayment")}</span>
                   <strong className="student-card-value">{formatFeeAmount(overpaymentBalance)}</strong>
-                  <span className="student-card-detail">Applies automatically to your next fees</span>
+                  <span className="student-card-detail">{t("Applies automatically to your next fees")}</span>
                 </article>
               ) : null}
               {paymentInstructions.parent_virtual_account ? (
                 <article className="student-card tone-teal">
-                  <span className="student-card-label">Parent Payment Account</span>
+                  <span className="student-card-label">{t("Parent Payment Account")}</span>
                   <strong className="student-card-value" style={{ letterSpacing: "0.08em" }}>
                     {paymentInstructions.parent_virtual_account.account_number}
                   </strong>
@@ -1298,7 +1298,7 @@ function StudentDashboard({
                 </article>
               ) : paymentInstructions.bank_account_number ? (
                 <article className="student-card tone-gold">
-                  <span className="student-card-label">School Payment Account</span>
+                  <span className="student-card-label">{t("School Payment Account")}</span>
                   <strong className="student-card-value" style={{ letterSpacing: "0.08em" }}>
                     {paymentInstructions.bank_account_number}
                   </strong>
@@ -1312,7 +1312,7 @@ function StudentDashboard({
                 </article>
               ) : paymentInstructions.reference_code ? (
                 <article className="student-card tone-gold">
-                  <span className="student-card-label">Transfer Reference</span>
+                  <span className="student-card-label">{t("Transfer Reference")}</span>
                   <strong className="student-card-value">{paymentInstructions.reference_code}</strong>
                   <span className="student-card-detail">{paymentInstructions.narration}</span>
                 </article>
@@ -1320,24 +1320,24 @@ function StudentDashboard({
             </div>
             {paymentInstructions.parent_virtual_account ? (
               <div className="table-actions-inline">
-                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.parent_virtual_account.account_number)}>Copy Account No.</button>
-                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.parent_virtual_account.bank_name)}>Copy Bank</button>
+                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.parent_virtual_account.account_number)}>{t("Copy Account No.")}</button>
+                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.parent_virtual_account.bank_name)}>{t("Copy Bank")}</button>
               </div>
             ) : paymentInstructions.bank_account_number ? (
               <div className="table-actions-inline">
-                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.bank_account_number)}>Copy Account No.</button>
-                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.bank_account_name)}>Copy Account Name</button>
+                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.bank_account_number)}>{t("Copy Account No.")}</button>
+                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.bank_account_name)}>{t("Copy Account Name")}</button>
                 {paymentInstructions.bank_name ? (
-                  <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.bank_name)}>Copy Bank</button>
+                  <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.bank_name)}>{t("Copy Bank")}</button>
                 ) : null}
                 {paymentInstructions.reference_code ? (
-                  <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.reference_code)}>Copy reference</button>
+                  <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.reference_code)}>{t("Copy reference")}</button>
                 ) : null}
               </div>
             ) : paymentInstructions.reference_code ? (
               <div className="table-actions-inline">
-                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.reference_code)}>Copy code</button>
-                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.narration)}>Copy narration</button>
+                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.reference_code)}>{t("Copy code")}</button>
+                <button type="button" className="table-action" onClick={() => copyPaymentText(paymentInstructions.narration)}>{t("Copy narration")}</button>
               </div>
             ) : null}
             {paymentFeedback ? <p className="form-feedback success">{paymentFeedback}</p> : null}
@@ -1347,8 +1347,8 @@ function StudentDashboard({
         <section className="student-panel">
           <div className="student-panel-head">
             <div>
-              <h3>Quick Actions</h3>
-              <p className="student-panel-sub">Common tasks and shortcuts</p>
+              <h3>{t("Quick Actions")}</h3>
+              <p className="student-panel-sub">{t("Common tasks and shortcuts")}</p>
             </div>
           </div>
           <div className="quick-actions-grid">
@@ -1359,8 +1359,8 @@ function StudentDashboard({
             >
               <div className="quick-action-icon">Q</div>
               <div className="quick-action-content">
-                <h4>Assessment</h4>
-                <p>Access teacher assessments and personal quiz practice</p>
+                <h4>{t("Assessment")}</h4>
+                <p>{t("Access teacher assessments and personal quiz practice")}</p>
               </div>
             </button>
             <button
@@ -1370,8 +1370,8 @@ function StudentDashboard({
             >
               <div className="quick-action-icon">R</div>
               <div className="quick-action-content">
-                <h4>Check Results</h4>
-                <p>View your exam scores and grades</p>
+                <h4>{t("Check Results")}</h4>
+                <p>{t("View your exam scores and grades")}</p>
               </div>
             </button>
             <button
@@ -1381,8 +1381,8 @@ function StudentDashboard({
             >
               <div className="quick-action-icon">ID</div>
               <div className="quick-action-content">
-                <h4>ID Card {idCard.is_new ? <span className="student-pill notification-badge">New</span> : null}</h4>
-                <p>View and flip your SchoolDom student ID card</p>
+                <h4>{t("ID Card")} {idCard.is_new ? <span className="student-pill notification-badge">New</span> : null}</h4>
+                <p>{t("View and flip your SchoolDom student ID card")}</p>
               </div>
             </button>
             <button
@@ -1392,8 +1392,8 @@ function StudentDashboard({
             >
               <div className="quick-action-icon">E</div>
               <div className="quick-action-content">
-                <h4>Exam Page</h4>
-                <p>Open available CBT exams from your dashboard</p>
+                <h4>{t("Exam Page")}</h4>
+                <p>{t("Open available CBT exams from your dashboard")}</p>
               </div>
             </button>
             <button
@@ -1403,8 +1403,8 @@ function StudentDashboard({
             >
               <div className="quick-action-icon">S</div>
               <div className="quick-action-content">
-                <h4>Scheme of Work</h4>
-                <p>View weekly plans for each subject</p>
+                <h4>{t("Scheme of Work")}</h4>
+                <p>{t("View weekly plans for each subject")}</p>
               </div>
             </button>
             <button
@@ -1414,8 +1414,8 @@ function StudentDashboard({
             >
               <div className="quick-action-icon">M</div>
               <div className="quick-action-content">
-                <h4>Messages</h4>
-                <p>Communicate with teachers and staff</p>
+                <h4>{t("Messages")}</h4>
+                <p>{t("Communicate with teachers and staff")}</p>
               </div>
             </button>
           </div>
@@ -1423,7 +1423,7 @@ function StudentDashboard({
         <section className="student-panel">
           <div className="student-panel-head">
             <div>
-              <h3>Subjects Offered</h3>
+              <h3>{t("Subjects Offered")}</h3>
                 <p className="student-panel-sub">Subjects linked to your {groupLabels.singular.toLowerCase()}, exams, or recorded scores.</p>
             </div>
             <div className="student-panel-actions">
@@ -1431,7 +1431,7 @@ function StudentDashboard({
             </div>
           </div>
           {subjects.length === 0 ? (
-            <p className="panel-empty">No subjects have been assigned to you yet.</p>
+            <p className="panel-empty">{t("No subjects have been assigned to you yet.")}</p>
           ) : (
             <div className="student-subject-grid">
               {subjects.map((subject) => (
@@ -1447,40 +1447,40 @@ function StudentDashboard({
         <section className="student-panel">
           <div className="student-panel-head">
             <div>
-              <h3>Exams</h3>
+              <h3>{t("Exams")}</h3>
             </div>
             <button className="student-link-btn" type="button" onClick={handleResultsClick} disabled={reportLoading}>
-              {reportLoading ? <><Spinner size={12} /> Loading...</> : "Check results"}
+              {reportLoading ? <><Spinner size={12} /> {t("Loading...")}</> : t("Check results")}
             </button>
             <button
               className="student-link-btn"
               type="button"
               onClick={handleResultsPdfClick}
               disabled={reportLoading || reportPdfBusy}
-              title="Download your results as a PDF"
+              title={t("Download your results as a PDF")}
             >
-              {reportPdfBusy ? <><Spinner size={12} /> Preparing PDF...</> : "Download PDF"}
+              {reportPdfBusy ? <><Spinner size={12} /> {t("Preparing PDF...")}</> : t("Download PDF")}
             </button>
             <button className="student-link-btn" type="button" onClick={() => go("/exams")}>
-              View all
+              {t("View all")}
             </button>
           </div>
           {examRows.length === 0 ? (
-            <p className="panel-empty">No exams scheduled.</p>
+            <p className="panel-empty">{t("No exams scheduled.")}</p>
           ) : (
             <table className="student-table">
               <thead>
                 <tr>
-                  <th>Exam</th>
-                  <th>Subject</th>
-                  <th>Date</th>
-                  <th>Time</th>
+                  <th>{t("Exam")}</th>
+                  <th>{t("Subject")}</th>
+                  <th>{t("Date")}</th>
+                  <th>{t("Time")}</th>
                 </tr>
               </thead>
               <tbody>
                 {examRows.map((exam) => (
                   <tr key={(exam.id || exam.title) + "_exam"}>
-                    <td>{exam.title || "Exam"}</td>
+                    <td>{exam.title || t("Exam")}</td>
                     <td>{exam.subject || "-"}</td>
                     <td>{fmtDate(exam.start_date || exam.due_date)}</td>
                     <td>{fmtTime(exam.start_date || exam.due_time)}</td>
@@ -1495,29 +1495,29 @@ function StudentDashboard({
           <section className="student-panel">
             <div className="student-panel-head">
               <div>
-                <h3>Report card</h3>
+                <h3>{t("Report card")}</h3>
                 <p className="student-panel-sub">
                   {reportCard?.student?.class_name || student.class_name || `Your ${groupLabels.singular.toLowerCase()}`}  - {" "}
-                  {reportCard?.student?.student_id || student.student_id || "ID not set"}
+                  {reportCard?.student?.student_id || student.student_id || t("ID not set")}
                 </p>
               </div>
               <div>
                 {reportHasScores ? (
                   <button className="student-link-btn" type="button" onClick={handleDownloadReportPdf} disabled={reportPdfBusy || reportLoading}>
-                    {reportPdfBusy ? <><Spinner size={12} /> Preparing PDF...</> : "Download PDF"}
+                    {reportPdfBusy ? <><Spinner size={12} /> {t("Preparing PDF...")}</> : t("Download PDF")}
                   </button>
                 ) : null}
                 <button className="student-link-btn" type="button" onClick={handleResultsClick} disabled={reportLoading}>
-                  {reportLoading ? <><Spinner size={12} /> Refreshing...</> : "Refresh"}
+                  {reportLoading ? <><Spinner size={12} /> {t("Refreshing...")}</> : t("Refresh")}
                 </button>
                 <button className="student-link-btn" type="button" onClick={() => setReportOpen(false)}>
-                  Close
+                  {t("Close")}
                 </button>
               </div>
             </div>
             {reportPdfError ? <p className="form-feedback error">{reportPdfError}</p> : null}
             {reportLoading ? (
-              <p className="panel-empty">Loading your report...</p>
+              <p className="panel-empty">{t("Loading your report...")}</p>
             ) : reportError ? (
               <p className="form-feedback error">{reportError}</p>
             ) : reportCard ? (
@@ -1525,11 +1525,11 @@ function StudentDashboard({
                 {reportCard.scores && reportCard.scores.length ? (
                   <ReportCardSheet report={reportCard} gradeScales={reportCard.grade_scales || []} elementId="student-dashboard-report-card-image" />
                 ) : (
-                  <p className="panel-empty">No subjects have been scored yet.</p>
+                  <p className="panel-empty">{t("No subjects have been scored yet.")}</p>
                 )}
               </>
             ) : (
-              <p className="panel-empty">Click refresh to load your report.</p>
+              <p className="panel-empty">{t("Click refresh to load your report.")}</p>
             )}
           </section>
         ) : null}
@@ -1549,7 +1549,7 @@ function StudentDashboard({
             <header className="student-profile-card-head">
               <StudentAvatar src={profilePicture} name={studentName} initials={initials} className="student-profile-photo" />
               <div>
-                <p className="topbar-kicker">Read-only profile</p>
+                <p className="topbar-kicker">{t("Read-only profile")}</p>
                 <h3>{studentName}</h3>
                 <small>{student.class_name || groupLabels.unassigned} - {school?.name || "SchoolDom"}</small>
               </div>
