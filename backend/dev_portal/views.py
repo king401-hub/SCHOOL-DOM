@@ -10,12 +10,20 @@ as an invalid JWT before AllowAny/the view's own auth is even consulted -
 @authentication_classes([...]) below replaces that list entirely rather
 than appending to it.
 """
+from django.conf import settings
 from rest_framework import status
 from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from finance.services import credit_sms_wallet_from_purchase, get_or_create_sms_wallet, initialize_sms_credit_purchase
+from finance.services import (
+    SMS_UNIT_BLOCK_PRICE,
+    SMS_UNIT_BLOCK_SIZE,
+    SMS_UNIT_CURRENCY,
+    credit_sms_wallet_from_purchase,
+    get_or_create_sms_wallet,
+    initialize_sms_credit_purchase,
+)
 from finance.models import SmsWalletTransaction
 from users.views import AuthRateThrottle
 
@@ -184,9 +192,23 @@ def dev_sms_wallet_purchase(request):
 @authentication_classes([DeveloperSessionAuthentication])
 @permission_classes([IsAuthenticated])
 def dev_sms_wallet_balance(request):
-    """GET /api/dev-portal/sms-wallet/ - the balance card on the dashboard."""
+    """GET /api/dev-portal/sms-wallet/ - the balance card on the dashboard,
+    plus the (public, non-sensitive) unit pricing and Paystack public key the
+    dashboard's own recharge widget needs to open the checkout popup - same
+    values finance.views.sms_wallet_overview already returns to the admin
+    dashboard's equivalent screen."""
     wallet = get_or_create_sms_wallet(request.user.tenant)
-    return Response({'success': True, 'balance': wallet.balance})
+    return Response({
+        'success': True,
+        'balance': wallet.balance,
+        'unit_pricing': {
+            'block_size': SMS_UNIT_BLOCK_SIZE,
+            'block_price': str(SMS_UNIT_BLOCK_PRICE),
+            'minimum_units': SMS_UNIT_BLOCK_SIZE,
+            'currency': SMS_UNIT_CURRENCY,
+        },
+        'paystack_public_key': getattr(settings, 'PAYSTACK_PUBLIC_KEY', ''),
+    })
 
 
 @api_view(['POST'])

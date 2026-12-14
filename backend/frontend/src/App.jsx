@@ -10,6 +10,7 @@ import {
   FilePlus2, ClipboardList, Monitor, PieChart,
 } from "lucide-react";
 import Signin from "./Schooldom/src/SignIn";
+import DeveloperPortal from "./DeveloperPortal";
 
 import ResourceCenter from "./ResourceCenter";
 
@@ -11510,6 +11511,12 @@ useEffect(() => {
 
 useEffect(() => {
   if (impersonationBootstrapping) return;
+  // The SchoolGate Developer Portal (/developer...) has its own, separate
+  // account system (dev_portal.DeveloperAccount, not users.User) - it must
+  // never be redirected by this main-session guard, in either direction,
+  // or a school admin signed into the regular dashboard in the same browser
+  // would get bounced out of /developer straight back to /dashboard.
+  if (currentPath.startsWith("/developer")) return;
   if (!session) {
     if (currentPath !== STUDENT_CBT_DESKTOP_PATH && !PUBLIC_ROUTES.has(currentPath)) {
       if (isTeacherAttendanceScanPath(currentPath)) {
@@ -11654,6 +11661,10 @@ if (isAdmin && currentPath !== STUDENT_CBT_DESKTOP_PATH && !ADMIN_ROUTE_SET.has(
     ),
     [currentPath, navigate, session, handleSignOut]
   );
+
+  if (currentPath.startsWith("/developer")) {
+    return <DeveloperPortal currentPath={currentPath} onNavigate={navigate} />;
+  }
 
   if (currentPath === ID_CARD_VERIFY_PATH) {
     return withGlobalHome(

@@ -1,5 +1,6 @@
 export const SESSION_KEY = "schooldom.session";
 export const LEGACY_SESSION_KEY = "educonnect.session";
+export const DEV_PORTAL_SESSION_KEY = "schooldom.dev_portal_session";
 export const UI_THEME_KEY = "schooldom.ui_theme";
 export const PENDING_AUTH_REDIRECT_KEY = "schooldom.pending_auth_redirect";
 export const SUPPORT_EMAIL = "support@schooldom.academy";
