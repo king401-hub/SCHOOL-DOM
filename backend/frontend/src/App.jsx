@@ -5560,6 +5560,7 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
 }
 
 function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
+  const { t } = useTranslation();
   const [classId, setClassId] = useState("");
   const [students, setStudents] = useState([]);
   const [history, setHistory] = useState([]);
@@ -5613,9 +5614,9 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
       setStudents(result.students || []);
       setHistory(result.attendance_records || []);
     } catch (loadError) {
-      setError(loadError.message || "Could not load class students.");
+      setError(loadError.message || t("Could not load class students."));
     }
-  }, [classId, date, session]);
+  }, [classId, date, session, t]);
 
   useEffect(() => {
     if (session) {
@@ -5627,7 +5628,7 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
     if (!activeStudent) return;
     setError("");
     setFeedback("");
-    setLocationStatus("Saving attendance...");
+    setLocationStatus(t("Saving attendance..."));
     setSavingStatus(statusValue);
     try {
       const result = await requestJson(session, "POST", "/api/app/attendance/teacher-mark/", {
@@ -5640,10 +5641,10 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
         result.attendance,
         ...previous.filter((item) => item.id !== result.attendance?.id && item.student_id !== result.attendance?.student_id),
       ]);
-      setFeedback(result.message || "Attendance saved.");
+      setFeedback(result.message || t("Attendance saved."));
       setLocationStatus("");
     } catch (markError) {
-      setError(markError.message || "Could not save attendance.");
+      setError(markError.message || t("Could not save attendance."));
     } finally {
       setSavingStatus("");
     }
@@ -5659,22 +5660,22 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
           <CalendarCheck size={22} strokeWidth={1.8} />
         </span>
         <div>
-          <p className="topbar-kicker">Tap Attendance</p>
-          <h2>Student Attendance</h2>
-          <p>Select an assigned class, then tap a status to save each student's attendance.</p>
+          <p className="topbar-kicker">{t("Tap Attendance")}</p>
+          <h2>{t("Student Attendance")}</h2>
+          <p>{t("Select an assigned class, then tap a status to save each student's attendance.")}</p>
         </div>
       </div>
       <article className="app-panel">
         <div className="panel-form-grid">
           <label className="panel-field">
-            Class
+            {t("Class")}
             <select value={classId} onChange={(event) => setClassId(event.target.value)}>
-              <option value="">Select assigned class</option>
+              <option value="">{t("Select assigned class")}</option>
               {classOptions.map((item) => <option key={item.id} value={item.id}>{item.label || item.name}</option>)}
             </select>
           </label>
           <label className="panel-field">
-            Date
+            {t("Date")}
             <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </label>
         </div>
@@ -5683,7 +5684,7 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
       <section className="panel-grid teacher-class-overview-grid">
         <article className="app-panel">
           <div className="panel-head">
-            <h3>Assigned classes</h3>
+            <h3>{t("Assigned classes")}</h3>
             <small>{classOptions.length} class{classOptions.length === 1 ? "" : "es"}</small>
           </div>
           {classOptions.length ? (
@@ -5700,28 +5701,28 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
               ))}
             </div>
           ) : (
-            <p className="panel-empty">No class has been assigned to you yet.</p>
+            <p className="panel-empty">{t("No class has been assigned to you yet.")}</p>
           )}
         </article>
 
         <article className="app-panel">
           <div className="panel-head">
-            <h3>Class roster</h3>
-            <small>{selectedClass ? `${students.length} student${students.length === 1 ? "" : "s"} in ${selectedClass.label || selectedClass.name}` : "Select a class"}</small>
+            <h3>{t("Class roster")}</h3>
+            <small>{selectedClass ? `${students.length} student${students.length === 1 ? "" : "s"} in ${selectedClass.label || selectedClass.name}` : t("Select a class")}</small>
           </div>
           <label className="panel-field roster-search-field">
-            Find student
+            {t("Find student")}
             <input
               value={rosterSearch}
               onChange={(event) => setRosterSearch(event.target.value)}
-              placeholder="Search name, ID, or email"
+              placeholder={t("Search name, ID, or email")}
               disabled={!students.length}
             />
           </label>
           {filteredRoster.length ? (
             <table className="data-table teacher-roster-table">
               <thead>
-                <tr><th>Student</th><th>ID</th><th>Email</th></tr>
+                <tr><th>{t("Student")}</th><th>{t("ID")}</th><th>{t("Email")}</th></tr>
               </thead>
               <tbody>
                 {filteredRoster.map((student) => (
@@ -5729,7 +5730,7 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
                     <td>
                       <div className="table-row-person">
                         <Avatar name={student.name || "Student"} src={student.profile_picture || ""} size={30} />
-                        <span>{student.name || "Student"}<br /><small>{student.class_name || selectedClass?.label || "Assigned class"}</small></span>
+                        <span>{student.name || t("Student")}<br /><small>{student.class_name || selectedClass?.label || t("Assigned class")}</small></span>
                       </div>
                     </td>
                     <td>{student.student_id}</td>
@@ -5739,7 +5740,7 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
               </tbody>
             </table>
           ) : (
-            <p className="panel-empty">{classId ? (rosterSearch ? "No students match your search." : "No students are in this class yet.") : "Select an assigned class to view students."}</p>
+            <p className="panel-empty">{classId ? (rosterSearch ? t("No students match your search.") : t("No students are in this class yet.")) : t("Select an assigned class to view students.")}</p>
           )}
         </article>
       </section>
@@ -5759,27 +5760,27 @@ function TeacherSwipeAttendancePanel({ session, classOptions = [] }) {
               <h3>{activeStudent.name}</h3>
               <p>{activeStudent.student_id} - {activeStudent.class_name}</p>
               <div className="swipe-actions">
-                <button type="button" className="swipe-present" onClick={() => mark("present")} disabled={Boolean(savingStatus)}>{savingStatus === "present" ? <><Spinner size={12} /> Saving...</> : "Present"}</button>
-                <button type="button" className="swipe-late" onClick={() => mark("late")} disabled={Boolean(savingStatus)}>{savingStatus === "late" ? <><Spinner size={12} /> Saving...</> : "Late"}</button>
-                <button type="button" className="swipe-excused" onClick={() => mark("excused")} disabled={Boolean(savingStatus)}>{savingStatus === "excused" ? <><Spinner size={12} /> Saving...</> : "Excused"}</button>
-                <button type="button" className="swipe-absent danger" onClick={() => mark("absent")} disabled={Boolean(savingStatus)}>{savingStatus === "absent" ? <><Spinner size={12} /> Saving...</> : "Absent"}</button>
+                <button type="button" className="swipe-present" onClick={() => mark("present")} disabled={Boolean(savingStatus)}>{savingStatus === "present" ? <><Spinner size={12} /> {t("Saving...")}</> : t("Present")}</button>
+                <button type="button" className="swipe-late" onClick={() => mark("late")} disabled={Boolean(savingStatus)}>{savingStatus === "late" ? <><Spinner size={12} /> {t("Saving...")}</> : t("Late")}</button>
+                <button type="button" className="swipe-excused" onClick={() => mark("excused")} disabled={Boolean(savingStatus)}>{savingStatus === "excused" ? <><Spinner size={12} /> {t("Saving...")}</> : t("Excused")}</button>
+                <button type="button" className="swipe-absent danger" onClick={() => mark("absent")} disabled={Boolean(savingStatus)}>{savingStatus === "absent" ? <><Spinner size={12} /> {t("Saving...")}</> : t("Absent")}</button>
               </div>
-              <small>Tap a status to save and move to the next student. Already-marked students won't reappear, even after a refresh.</small>
+              <small>{t("Tap a status to save and move to the next student. Already-marked students won't reappear, even after a refresh.")}</small>
             </>
           ) : (
-            <p className="panel-empty">{classId ? (students.length ? "All students marked for this date." : "No students are in this class yet.") : "Select an assigned class to begin."}</p>
+            <p className="panel-empty">{classId ? (students.length ? t("All students marked for this date.") : t("No students are in this class yet.")) : t("Select an assigned class to begin.")}</p>
           )}
           {locationStatus ? <p className="panel-empty">{locationStatus}</p> : null}
           {feedback ? <p className="form-feedback success">{feedback}</p> : null}
           {error ? <p className="form-feedback error">{error}</p> : null}
         </article>
         <article className="app-panel">
-          <div className="panel-head"><h3>Daily records</h3><small>{history.length} marked today</small></div>
+          <div className="panel-head"><h3>{t("Daily records")}</h3><small>{history.length} marked today</small></div>
           {history.length ? (
             <ul className="panel-list">
-              {history.slice(0, 20).map((item) => <li key={item.id}>{item.student_name} - {item.class_name} - {item.date} - {item.status}</li>)}
+              {history.slice(0, 20).map((item) => <li key={item.id}>{item.student_name} - {item.class_name} - {item.date} - {t(item.status)}</li>)}
             </ul>
-          ) : <p className="panel-empty">Attendance records will appear after marking.</p>}
+          ) : <p className="panel-empty">{t("Attendance records will appear after marking.")}</p>}
         </article>
       </section>
     </section>
@@ -7236,6 +7237,17 @@ function AdminShell({ session, currentPath, onNavigate, onSignOut, themePreferen
   const [screenData, setScreenData] = useState({});
   const [screenLoading, setScreenLoading] = useState({});
   const [screenError, setScreenError] = useState({});
+  // Finance's "Account Statement" lookup result - lifted here (rather than
+  // local state inside AdminFinanceScreen) because that screen is lazy-loaded
+  // and fully unmounts whenever the admin navigates to another section, which
+  // was silently wiping a statement they'd just looked up the moment they
+  // clicked away and back.
+  const [financeStatementState, setFinanceStatementState] = useState({
+    query: "", picked: null, range: { from: "", to: "" }, data: null, error: "",
+  });
+  const handleFinanceStatementStateChange = useCallback((updates) => {
+    setFinanceStatementState((current) => ({ ...current, ...updates }));
+  }, []);
   // Students directory: the class picked in its filter, and the newest request
   // that may write the list. The screen is refreshed every few seconds and after
   // every edit, so every reload must re-apply the filter and an older, slower
@@ -9644,6 +9656,8 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
         onPaymentReceiptPreview={handlePaymentReceiptPreview}
         onPaymentReceiptResend={handlePaymentReceiptResend}
         onLiveRefresh={handleFinanceLiveRefresh}
+        statementState={financeStatementState}
+        onStatementStateChange={handleFinanceStatementStateChange}
         session={session}
       />
     );
