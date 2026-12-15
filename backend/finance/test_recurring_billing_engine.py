@@ -166,6 +166,57 @@ class BackbillingGuardTests(RecurringBillingEngineTestCase):
         )
 
 
+class EffectiveEndDateTests(RecurringBillingEngineTestCase):
+    schema_name = "end_date_school"
+
+    def test_plan_past_its_end_date_does_not_enroll_a_new_student(self):
+        plan = RecurringBillingPlan.objects.create(
+            tenant=self.school, title="Retiring Transport Fee", amount=Decimal("8000.00"),
+            applies_to_all_classes=True, effective_start_date=date(2020, 1, 1),
+            effective_end_date=date(2026, 10, 31),
+        )
+        new_student = self._make_student("late@enddate.edu", "END001", date(2026, 11, 1))
+
+        enrolled = apply_eligible_recurring_plans_for_new_student(new_student)
+
+        self.assertEqual(enrolled, [])
+        self.assertFalse(StudentBillingSubscription.objects.filter(plan=plan, student=new_student).exists())
+
+    def test_plan_still_within_its_end_date_enrolls_a_new_student(self):
+        plan = RecurringBillingPlan.objects.create(
+            tenant=self.school, title="Active Transport Fee", amount=Decimal("8000.00"),
+            applies_to_all_classes=True, effective_start_date=date(2020, 1, 1),
+            effective_end_date=date(2027, 1, 1),
+        )
+        new_student = self._make_student("ontime@enddate.edu", "END002", date(2026, 11, 1))
+
+        enrolled = apply_eligible_recurring_plans_for_new_student(new_student)
+
+        self.assertEqual(len(enrolled), 1)
+        self.assertTrue(StudentBillingSubscription.objects.filter(plan=plan, student=new_student).exists())
+
+    def test_subscription_is_cancelled_instead_of_billing_past_the_end_date(self):
+        plan = RecurringBillingPlan.objects.create(
+            tenant=self.school, title="Monthly Tuition", amount=Decimal("10000.00"),
+            applies_to_all_classes=True, effective_start_date=date(2020, 1, 1),
+            effective_end_date=date(2026, 10, 20),
+        )
+        student = self._make_student("expiring@enddate.edu", "END003", date(2026, 9, 15))
+        subscription = enroll_student_in_recurring_plan(student, plan)  # cycle 1 due 2026-09-15, within range
+
+        result = generate_due_subscription_invoices(today=date(2026, 10, 15))  # cycle 2 would be due 2026-10-15
+
+        self.assertIn(subscription.id, result["generated"])
+        self.assertEqual(SchoolFee.objects.filter(subscription=subscription).count(), 2)
+
+        result = generate_due_subscription_invoices(today=date(2026, 11, 15))  # cycle 3 would be due 2026-11-15, past the end date
+
+        self.assertIn(subscription.id, result["cancelled"])
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.status, StudentBillingSubscription.STATUS_CANCELLED)
+        self.assertEqual(SchoolFee.objects.filter(subscription=subscription).count(), 2)
+
+
 class WithdrawnStudentTests(RecurringBillingEngineTestCase):
     schema_name = "withdraw_school"
 

@@ -7672,6 +7672,55 @@ class FeeTermStampingTests(TestCase):
         self.assertEqual(fee.term_id, self.term.id)
 
 
+class TenantSyncBackbillingGuardTests(TestCase):
+    """sync_tenant_class_fees - the batched path that runs on every Finance
+    dashboard load, not just at student creation - must never backbill a
+    brand-new student for a ClassFee that was already due before they ever
+    admitted, exactly like sync_student_class_fees already guards for the
+    per-student path."""
+
+    def setUp(self):
+        self.school = SchoolTenant.objects.create(name="Backbill School", schema_name="backbill_school", is_active=True)
+        self.legacy_tenant = Tenant.objects.create(name=self.school.name, slug=self.school.schema_name)
+        self.school_class = Class.objects.create(tenant=self.legacy_tenant, name="Basic 4", section="A")
+        # A fee from months ago, still is_active - exactly the kind of row
+        # a non-K12 school (no termly close to retire it) accumulates.
+        self.old_fee = ClassFee.objects.create(
+            school_class=self.school_class, title="September Feeding Fee", amount=Decimal("5000.00"),
+            due_date=date(2026, 9, 1), is_active=True,
+        )
+
+    def test_new_student_is_not_backbilled_for_a_fee_due_before_admission(self):
+        new_student_user = User.objects.create_user(
+            email="newcomer@backbill.edu", password="StudentPass123", first_name="New", last_name="Comer",
+            role="student", tenant=self.school, is_active=True, is_verified=True,
+        )
+        new_student = StudentProfile.objects.create(
+            user=new_student_user, student_id="BKB001", admission_number="ADM-BKB-001",
+            admission_date=date(2026, 12, 1), guardian_name="Guardian", guardian_relation="Parent",
+            current_class=self.school_class,
+        )
+
+        sync_tenant_class_fees(self.school)
+
+        self.assertFalse(SchoolFee.objects.filter(student=new_student, class_fee=self.old_fee).exists())
+
+    def test_existing_student_still_gets_a_fee_due_after_their_admission(self):
+        existing_student_user = User.objects.create_user(
+            email="existing@backbill.edu", password="StudentPass123", first_name="Ex", last_name="Isting",
+            role="student", tenant=self.school, is_active=True, is_verified=True,
+        )
+        existing_student = StudentProfile.objects.create(
+            user=existing_student_user, student_id="BKB002", admission_number="ADM-BKB-002",
+            admission_date=date(2026, 1, 1), guardian_name="Guardian", guardian_relation="Parent",
+            current_class=self.school_class,
+        )
+
+        sync_tenant_class_fees(self.school)
+
+        self.assertTrue(SchoolFee.objects.filter(student=existing_student, class_fee=self.old_fee).exists())
+
+
 class CheckAndAdvanceTermTransitionClosesFinanceTests(TestCase):
     """academic.models.check_and_advance_term_transition must actually call
     close_term_finance the moment it flips a school into its next term - the

@@ -4349,10 +4349,20 @@ def sync_tenant_class_fees(tenant, actor=None):
     for student in students_qs:
         students_by_class.setdefault(student.current_class_id, []).append(student)
 
+    # Same admission_date guard as sync_student_class_fees above (that
+    # function's docstring explains why it exists): without it, this
+    # batched path - triggered on every Finance dashboard load via
+    # _admin_finance_snapshot, not just at student creation - backbills a
+    # brand-new student for every still-active ClassFee ever created for
+    # their class, no matter how old. admission_date is never null (every
+    # student-creation path defaults it to the platform date the moment
+    # they're created - see _ensure_student_profile_for_tenant), so this
+    # comparison is always well-defined.
     pairs = [
         (student, class_fee)
         for class_fee in class_fees
         for student in students_by_class.get(class_fee.school_class_id, [])
+        if class_fee.due_date >= student.admission_date
     ]
     if not pairs:
         return 0
@@ -5110,6 +5120,12 @@ def generate_due_subscription_invoices(today=None, dry_run=False, actor=None, te
     invoice; their subscription is cancelled outright rather than silently
     piling up invoices nobody will ever pay.
 
+    Same treatment once the next cycle's due date would land after the
+    plan's effective_end_date: the subscription is cancelled outright
+    instead of generating that (or any later) invoice, so setting an end
+    date on a plan actually stops future billing rather than being quietly
+    ignored forever.
+
     Returns {"generated": [...ids], "cancelled": [...ids]} (dry_run reports
     what would be generated without writing anything).
     """
@@ -5153,6 +5169,15 @@ def generate_due_subscription_invoices(today=None, dry_run=False, actor=None, te
 
             cycle_number = subscription.cycles_billed + 1
             due_date = subscription.billing_anchor_date + relativedelta(months=subscription.cycles_billed)
+
+            plan_end_date = subscription.plan.effective_end_date
+            if plan_end_date and due_date > plan_end_date:
+                subscription.status = StudentBillingSubscription.STATUS_CANCELLED
+                subscription.cancelled_at = timezone.now()
+                subscription.save(update_fields=["status", "cancelled_at", "updated_at"])
+                cancelled.append(subscription.id)
+                continue
+
             _fee, fee_created = _generate_subscription_invoice(
                 subscription, cycle_number=cycle_number, due_date=due_date, actor=actor,
             )
@@ -5224,13 +5249,18 @@ def apply_eligible_recurring_plans_for_new_student(student_profile, actor=None):
 
     effective_start_date <= admission_date is the backbilling guard: a plan
     created today must never retroactively bill a student who enrolled
-    before the plan existed."""
+    before the plan existed. effective_end_date, when set, is the mirror
+    guard: a plan retired before this student even enrolled must never
+    enroll them either - see generate_due_subscription_invoices for the
+    matching check once a subscription is already running."""
     if not student_profile or not student_profile.current_class_id:
         return []
     plans = RecurringBillingPlan.objects.filter(
         status=RecurringBillingPlan.STATUS_ACTIVE,
         auto_apply_to_new_students=True,
         effective_start_date__lte=student_profile.admission_date,
+    ).filter(
+        Q(effective_end_date__isnull=True) | Q(effective_end_date__gte=student_profile.admission_date)
     ).prefetch_related("classes")
     enrolled = []
     for plan in plans:
