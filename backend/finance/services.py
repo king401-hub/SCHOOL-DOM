@@ -5252,10 +5252,17 @@ def apply_eligible_recurring_plans_for_new_student(student_profile, actor=None):
     before the plan existed. effective_end_date, when set, is the mirror
     guard: a plan retired before this student even enrolled must never
     enroll them either - see generate_due_subscription_invoices for the
-    matching check once a subscription is already running."""
+    matching check once a subscription is already running.
+
+    tenant=student_profile.user.tenant is the cross-school guard: without
+    it, a plan with applies_to_all_classes=True (an empty `classes` M2M,
+    so _billing_template_applies_to_class never checks class membership
+    at all) matches every school's new students platform-wide, not just
+    its own."""
     if not student_profile or not student_profile.current_class_id:
         return []
     plans = RecurringBillingPlan.objects.filter(
+        tenant=student_profile.user.tenant,
         status=RecurringBillingPlan.STATUS_ACTIVE,
         auto_apply_to_new_students=True,
         effective_start_date__lte=student_profile.admission_date,
@@ -5272,14 +5279,15 @@ def apply_eligible_recurring_plans_for_new_student(student_profile, actor=None):
 
 def apply_eligible_one_time_charges_for_new_student(student_profile, actor=None):
     """Auto-apply every active, auto-apply one-time charge that covers a
-    brand-new student's class - same admission_date/class-eligibility guard
-    and new-student-only calling convention as
+    brand-new student's class - same admission_date/class-eligibility guard,
+    cross-school guard, and new-student-only calling convention as
     apply_eligible_recurring_plans_for_new_student."""
     if not student_profile or not student_profile.current_class_id:
         return []
     today = timezone.localdate()
     charges = (
         OneTimeBillingCharge.objects.filter(
+            tenant=student_profile.user.tenant,
             status=OneTimeBillingCharge.STATUS_ACTIVE,
             auto_apply_to_new_students=True,
             effective_start_date__lte=student_profile.admission_date,

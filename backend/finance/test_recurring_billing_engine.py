@@ -217,6 +217,61 @@ class EffectiveEndDateTests(RecurringBillingEngineTestCase):
         self.assertEqual(SchoolFee.objects.filter(subscription=subscription).count(), 2)
 
 
+class CrossSchoolIsolationTests(RecurringBillingEngineTestCase):
+    """A plan or charge belonging to one school must never auto-apply to a
+    new student at a DIFFERENT school - applies_to_all_classes=True means
+    an empty `classes` M2M, so _billing_template_applies_to_class never
+    checks class membership at all; tenant is the only guard standing
+    between "every class at my school" and "every class on the platform"."""
+
+    schema_name = "isolation_guard_school_a"
+
+    def setUp(self):
+        super().setUp()
+        self.other_school = SchoolTenant.objects.create(
+            name="Other School", schema_name="isolation_guard_school_b", is_active=True,
+        )
+        self.other_legacy_tenant = Tenant.objects.create(name=self.other_school.name, slug=self.other_school.schema_name)
+        self.other_class = Class.objects.create(tenant=self.other_legacy_tenant, name="Primary 1", section="A")
+
+    def _make_other_school_student(self, email, student_id, admission_date):
+        user = User.objects.create_user(
+            email=email, password="StudentPass123", first_name="S", last_name="Tu",
+            role="student", tenant=self.other_school, is_active=True, is_verified=True,
+        )
+        return StudentProfile.objects.create(
+            user=user, student_id=student_id, admission_number=f"ADM-{student_id}",
+            admission_date=admission_date, guardian_name="Guardian", guardian_relation="Parent",
+            current_class=self.other_class,
+        )
+
+    def test_recurring_plan_does_not_leak_across_schools(self):
+        plan = RecurringBillingPlan.objects.create(
+            tenant=self.school, title="School A Tuition", amount=Decimal("10000.00"),
+            applies_to_all_classes=True, effective_start_date=date(2020, 1, 1),
+        )
+        other_student = self._make_other_school_student("leak@otherschool.edu", "LEAK001", date(2026, 11, 1))
+
+        enrolled = apply_eligible_recurring_plans_for_new_student(other_student)
+
+        self.assertEqual(enrolled, [])
+        self.assertFalse(StudentBillingSubscription.objects.filter(plan=plan, student=other_student).exists())
+
+    def test_one_time_charge_does_not_leak_across_schools(self):
+        charge = OneTimeBillingCharge.objects.create(
+            tenant=self.school, title="School A Registration Fee", amount=Decimal("5000.00"),
+            applies_to_all_classes=True, effective_start_date=date(2020, 1, 1), due_in_days=7,
+        )
+        other_student = self._make_other_school_student("leakcharge@otherschool.edu", "LEAK002", date(2026, 11, 1))
+
+        applied = apply_eligible_one_time_charges_for_new_student(other_student)
+
+        self.assertEqual(applied, [])
+        self.assertFalse(
+            StudentOneTimeChargeApplication.objects.filter(charge=charge, student=other_student).exists()
+        )
+
+
 class WithdrawnStudentTests(RecurringBillingEngineTestCase):
     schema_name = "withdraw_school"
 
