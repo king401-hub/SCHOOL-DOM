@@ -1921,6 +1921,8 @@ function AdminFinanceScreen({
   onPaymentReceiptPreview,
   onPaymentReceiptResend,
   onLiveRefresh,
+  statementState,
+  onStatementStateChange,
   session,
 }) {
   const finance = data?.finance_overview || data || {};
@@ -2044,11 +2046,19 @@ function AdminFinanceScreen({
   const [bankPaymentForm, setBankPaymentForm] = useState({ amount: "", narration: "", bank_reference: "" });
   const [cashPaymentForm, setCashPaymentForm] = useState({ student_id: "", amount: "", note: "", payment_method: "cash", received_on: new Date().toISOString().slice(0, 10) });
   const [cashPaymentStudentPicked, setCashPaymentStudentPicked] = useState(false);
-  const [statementStudentQuery, setStatementStudentQuery] = useState("");
-  const [statementStudentPicked, setStatementStudentPicked] = useState(null);
-  const [statementRange, setStatementRange] = useState({ from: "", to: "" });
-  const [statementData, setStatementData] = useState(null);
-  const [statementError, setStatementError] = useState("");
+  // Lifted to the parent app shell (see statementState/onStatementStateChange)
+  // so a loaded statement survives this lazy-loaded screen unmounting when the
+  // admin navigates away and back - thin setter shims below keep every other
+  // read/write in this component unchanged.
+  const { query: statementStudentQuery, picked: statementStudentPicked, range: statementRange, data: statementData, error: statementError } = statementState;
+  const setStatementStudentQuery = useCallback((value) => onStatementStateChange({ query: value }), [onStatementStateChange]);
+  const setStatementStudentPicked = useCallback((value) => onStatementStateChange({ picked: value }), [onStatementStateChange]);
+  const setStatementRange = useCallback(
+    (updater) => onStatementStateChange({ range: typeof updater === "function" ? updater(statementRange) : updater }),
+    [onStatementStateChange, statementRange]
+  );
+  const setStatementData = useCallback((value) => onStatementStateChange({ data: value }), [onStatementStateChange]);
+  const setStatementError = useCallback((value) => onStatementStateChange({ error: value }), [onStatementStateChange]);
   const [waiverForm, setWaiverForm] = useState({ title: "", amount: "", status: "authorized", reason: "" });
   const [waiverBusy, setWaiverBusy] = useState(false);
   const [waiverDeleteBusyId, setWaiverDeleteBusyId] = useState("");
