@@ -1710,6 +1710,7 @@ function StudentPageShell({ session, student, currentPath, onNavigate, pageKicke
 }
 
 function StudentAttendancePage({ session, onNavigate, themePreference, onThemeChange }) {
+  const { t } = useTranslation();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1752,18 +1753,18 @@ function StudentAttendancePage({ session, onNavigate, themePreference, onThemeCh
             <section className="student-panel">
               <div className="student-panel-head">
                 <div>
-                  <h3>Attendance History</h3>
-                  <p className="student-panel-sub">Your latest attendance records.</p>
+                  <h3>{t("Attendance History")}</h3>
+                  <p className="student-panel-sub">{t("Your latest attendance records.")}</p>
                 </div>
               </div>
               {history.length ? (
                 <table className="student-table">
                   <thead>
                     <tr>
-                      <th>Date</th>
-                      <th>Status</th>
-                      <th>Class</th>
-                      <th>Marked By</th>
+                      <th>{t("Date")}</th>
+                      <th>{t("Status")}</th>
+                      <th>{t("Class")}</th>
+                      <th>{t("Marked By")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1772,20 +1773,20 @@ function StudentAttendancePage({ session, onNavigate, themePreference, onThemeCh
                         <td>{formatDate(record.date)}</td>
                         <td>{record.status || "-"}</td>
                         <td>{record.class_name || "-"}</td>
-                        <td>{record.noted_by || "Self scan"}</td>
+                        <td>{record.noted_by || t("Self scan")}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               ) : (
-                <p className="panel-empty">No attendance history yet.</p>
+                <p className="panel-empty">{t("No attendance history yet.")}</p>
               )}
             </section>
           </>
         ) : (
           <article className="student-panel">
-            <h3>Attendance is managed by your school</h3>
-            <p className="student-panel-sub">K-12 attendance is marked by teachers or school staff.</p>
+            <h3>{t("Attendance is managed by your school")}</h3>
+            <p className="student-panel-sub">{t("K-12 attendance is marked by teachers or school staff.")}</p>
           </article>
         )
       ) : null}
@@ -1794,6 +1795,7 @@ function StudentAttendancePage({ session, onNavigate, themePreference, onThemeCh
 }
 
 function StudentIdCardPage({ session, onNavigate, themePreference, onThemeChange }) {
+  const { t } = useTranslation();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1835,7 +1837,7 @@ function StudentIdCardPage({ session, onNavigate, themePreference, onThemeChange
       pageKicker="Student ID" pageTitle="ID Card">
       <div className="student-id-card-page">
         <ScreenState loading={loading && !data} error={error} onRetry={loadCard} />
-        {data?.was_new ? <p className="form-feedback success">New ID card opened. The dashboard notice has been cleared.</p> : null}
+        {data?.was_new ? <p className="form-feedback success">{t("New ID card opened. The dashboard notice has been cleared.")}</p> : null}
         {data?.person ? (
           <Suspense fallback={<ScreenState loading />}>
             <StudentIdCardPreview person={data.person} school={school} qrDataUrl={data.qr_data_url} />
@@ -1843,13 +1845,13 @@ function StudentIdCardPage({ session, onNavigate, themePreference, onThemeChange
         ) : null}
         {data?.person ? (
           <div className="panel-form-actions id-card-actions">
-            <button type="button" className="student-primary-btn" onClick={handlePrint}>Print ID Card</button>
+            <button type="button" className="student-primary-btn" onClick={handlePrint}>{t("Print ID Card")}</button>
           </div>
         ) : null}
         {!data?.person && !loading && !error ? (
           <article className="student-panel">
-            <h3>No ID card yet</h3>
-            <p className="student-panel-sub">{data?.message || "Your school admin has not generated your ID card yet."}</p>
+            <h3>{t("No ID card yet")}</h3>
+            <p className="student-panel-sub">{data?.message || t("Your school admin has not generated your ID card yet.")}</p>
           </article>
         ) : null}
       </div>
@@ -1858,15 +1860,16 @@ function StudentIdCardPage({ session, onNavigate, themePreference, onThemeChange
 }
 
 function StudentTimetablePage({ session, onNavigate, themePreference, onThemeChange }) {
+  const { t } = useTranslation();
   return (
     <StudentPageShell session={session} currentPath="/timetable" onNavigate={onNavigate}
       themePreference={themePreference} onThemeChange={onThemeChange}
       pageKicker="Academics" pageTitle="Timetable">
       <TimetableWeekView
         session={session}
-        title="My Timetable"
-        subtitle="Your class's weekly schedule."
-        emptyMessage="Your class timetable hasn't been set up yet."
+        title={t("My Timetable")}
+        subtitle={t("Your class's weekly schedule.")}
+        emptyMessage={t("Your class timetable hasn't been set up yet.")}
         showClassColumn={false}
       />
     </StudentPageShell>
@@ -1874,6 +1877,7 @@ function StudentTimetablePage({ session, onNavigate, themePreference, onThemeCha
 }
 
 function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }) {
+  const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [paymentInstructions, setPaymentInstructions] = useState({});
@@ -1917,10 +1921,10 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
     const copied = await copyToClipboard(value);
     if (copied) {
       setCopiedField(field);
-      setFeedback("Copied to clipboard!");
+      setFeedback(t("Copied to clipboard!"));
       setTimeout(() => { setCopiedField(""); setFeedback(""); }, 2200);
     } else {
-      setFeedback(`Copy: ${value}`);
+      setFeedback(`${t("Copy")}: ${value}`);
     }
   };
 
@@ -1933,12 +1937,12 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
       {loading ? (
         <div className="fee-loading">
           <div className="fee-loading-spinner" />
-          <p>Loading your fees…</p>
+          <p>{t("Loading your fees…")}</p>
         </div>
       ) : error ? (
         <div className="fee-error-block">
           <p className="form-feedback error">{error}</p>
-          <button type="button" className="student-primary-btn" onClick={loadFinance}>Retry</button>
+          <button type="button" className="student-primary-btn" onClick={loadFinance}>{t("Retry")}</button>
         </div>
       ) : (
         <div className={`fee-page${loaded ? " fee-page--loaded" : ""}`}>
@@ -1946,9 +1950,9 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
           {/* Overall progress hero */}
           <div className="fee-hero">
             <div className="fee-hero-left">
-              <p className="fee-hero-kicker">Payment Progress</p>
+              <p className="fee-hero-kicker">{t("Payment Progress")}</p>
               <h2 className="fee-hero-amount">{fmt(totalPaid)}<span> of {fmt(totalExpected)}</span></h2>
-              {allPaid && <span className="fee-hero-badge fee-hero-badge--paid">✓ All Fees Paid</span>}
+              {allPaid && <span className="fee-hero-badge fee-hero-badge--paid">✓ {t("All Fees Paid")}</span>}
             </div>
             <div className="fee-hero-right">
               <div className="fee-progress-track">
@@ -1962,28 +1966,28 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
           <div className="fee-stat-row">
             <div className="fee-stat-card fee-stat-card--blue" style={{ "--delay": "0ms" }}>
               <DollarSign size={20} className="fee-stat-icon" />
-              <p className="fee-stat-label">Total Billed</p>
+              <p className="fee-stat-label">{t("Total Billed")}</p>
               <p className="fee-stat-value">{fmt(totalExpected)}</p>
               <p className="fee-stat-sub">{fees.length} fee{fees.length !== 1 ? "s" : ""} assigned</p>
             </div>
             <div className="fee-stat-card fee-stat-card--green" style={{ "--delay": "60ms" }}>
               <TrendingUp size={20} className="fee-stat-icon" />
-              <p className="fee-stat-label">Amount Paid</p>
+              <p className="fee-stat-label">{t("Amount Paid")}</p>
               <p className="fee-stat-value">{fmt(totalPaid)}</p>
-              <p className="fee-stat-sub">Confirmed payments</p>
+              <p className="fee-stat-sub">{t("Confirmed payments")}</p>
             </div>
             <div className={`fee-stat-card ${totalRemaining > 0 ? "fee-stat-card--amber" : "fee-stat-card--green"}`} style={{ "--delay": "120ms" }}>
               <Receipt size={20} className="fee-stat-icon" />
-              <p className="fee-stat-label">Outstanding</p>
+              <p className="fee-stat-label">{t("Outstanding")}</p>
               <p className="fee-stat-value">{fmt(totalRemaining)}</p>
-              <p className="fee-stat-sub">{totalRemaining > 0 ? "Balance due" : "Fully settled"}</p>
+              <p className="fee-stat-sub">{totalRemaining > 0 ? t("Balance due") : t("Fully settled")}</p>
             </div>
             {walletBalance > 0 ? (
               <div className="fee-stat-card fee-stat-card--green" style={{ "--delay": "180ms" }}>
                 <CreditCard size={20} className="fee-stat-icon" />
-                <p className="fee-stat-label">Overpayment</p>
+                <p className="fee-stat-label">{t("Overpayment")}</p>
                 <p className="fee-stat-value">{fmt(walletBalance)}</p>
-                <p className="fee-stat-sub">Applies automatically to your next fees</p>
+                <p className="fee-stat-sub">{t("Applies automatically to your next fees")}</p>
               </div>
             ) : null}
           </div>
@@ -1993,29 +1997,29 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
             <div className="fee-payment-card fee-payment-card--teal" style={{ "--delay": "180ms" }}>
               <div className="fee-payment-header">
                 <Banknote size={16} />
-                <span>Parent Payment Account</span>
+                <span>{t("Parent Payment Account")}</span>
               </div>
-              <p className="fee-payment-sub">Your parent should bank-transfer fees to this account</p>
+              <p className="fee-payment-sub">{t("Your parent should bank-transfer fees to this account")}</p>
               <div className="fee-account-number">{pva.account_number}</div>
               <p className="fee-account-details">{pva.bank_name} · {pva.account_name}</p>
               <div className="fee-copy-row">
                 <button type="button" className={`fee-copy-btn${copiedField === "acct" ? " fee-copy-btn--copied" : ""}`} onClick={() => copyText(pva.account_number, "acct")}>
-                  {copiedField === "acct" ? "✓ Copied" : "Copy Account No."}
+                  {copiedField === "acct" ? `✓ ${t("Copied")}` : t("Copy Account No.")}
                 </button>
                 <button type="button" className={`fee-copy-btn${copiedField === "bank" ? " fee-copy-btn--copied" : ""}`} onClick={() => copyText(pva.bank_name, "bank")}>
-                  {copiedField === "bank" ? "✓ Copied" : "Copy Bank Name"}
+                  {copiedField === "bank" ? `✓ ${t("Copied")}` : t("Copy Bank Name")}
                 </button>
               </div>
-              <p className="fee-payment-note">Payments are matched automatically. Your parent will receive a receipt via email.</p>
+              <p className="fee-payment-note">{t("Payments are matched automatically. Your parent will receive a receipt via email.")}</p>
             </div>
           ) : (
             <div className="fee-payment-card fee-payment-card--blue" style={{ "--delay": "180ms" }}>
               <div className="fee-payment-header">
                 <CreditCard size={16} />
-                <span>Bank Transfer Reference</span>
+                <span>{t("Bank Transfer Reference")}</span>
               </div>
-              <p className="fee-payment-sub">Include this code in your bank transfer narration</p>
-              <div className="fee-account-number">{paymentInstructions.bank_account_number || "Contact school office"}</div>
+              <p className="fee-payment-sub">{t("Include this code in your bank transfer narration")}</p>
+              <div className="fee-account-number">{paymentInstructions.bank_account_number || t("Contact school office")}</div>
               <p className="fee-account-details">
                 {paymentInstructions.bank_account_name || "—"}
                 {paymentInstructions.bank_name ? ` · ${paymentInstructions.bank_name}` : ""}
@@ -2025,10 +2029,10 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
               </p>
               <div className="fee-copy-row">
                 <button type="button" className={`fee-copy-btn${copiedField === "ref" ? " fee-copy-btn--copied" : ""}`} onClick={() => copyText(paymentInstructions.reference_code, "ref")}>
-                  {copiedField === "ref" ? "✓ Copied" : "Copy Reference"}
+                  {copiedField === "ref" ? `✓ ${t("Copied")}` : t("Copy Reference")}
                 </button>
                 <button type="button" className={`fee-copy-btn${copiedField === "nar" ? " fee-copy-btn--copied" : ""}`} onClick={() => copyText(paymentInstructions.narration, "nar")}>
-                  {copiedField === "nar" ? "✓ Copied" : "Copy Narration"}
+                  {copiedField === "nar" ? `✓ ${t("Copied")}` : t("Copy Narration")}
                 </button>
               </div>
             </div>
@@ -2037,7 +2041,7 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
 
           {/* Fee breakdown cards */}
           <div className="fee-section" style={{ "--delay": "240ms" }}>
-            <h3 className="fee-section-title">Fee Breakdown</h3>
+            <h3 className="fee-section-title">{t("Fee Breakdown")}</h3>
             {fees.length ? (
               <div className="fee-list">
                 {fees.map((fee, idx) => {
@@ -2052,7 +2056,7 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
                       <div className="fee-item-top">
                         <div className="fee-item-info">
                           <span className="fee-item-title">{fee.title}</span>
-                          <span className={`fee-item-badge status-${statusLabel}`}>{statusLabel}</span>
+                          <span className={`fee-item-badge status-${statusLabel}`}>{t(statusLabel)}</span>
                         </div>
                         <div className="fee-item-amounts">
                           <span className="fee-item-paid">{fmt(paid)}</span>
@@ -2063,7 +2067,7 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
                         <div className="fee-item-bar-fill" style={{ "--pct": `${pct}%`, "--status": barColor }} />
                       </div>
                       <div className="fee-item-bottom">
-                        <span className="fee-item-due">Due {formatDate(fee.due_date)}</span>
+                        <span className="fee-item-due">{t("Due")} {formatDate(fee.due_date)}</span>
                         {remaining > 0 && <span className="fee-item-remaining">{fmt(remaining)} left</span>}
                       </div>
                       {fee.items && fee.items.length > 0 && (
@@ -2081,14 +2085,14 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
                 })}
               </div>
             ) : (
-              <p className="fee-empty">No fees have been assigned to your class yet.</p>
+              <p className="fee-empty">{t("No fees have been assigned to your class yet.")}</p>
             )}
           </div>
 
           {/* Payment history */}
           {bankPayments.length > 0 && (
             <div className="fee-section" style={{ "--delay": "300ms" }}>
-              <h3 className="fee-section-title">Payment History</h3>
+              <h3 className="fee-section-title">{t("Payment History")}</h3>
               <div className="fee-history-list">
                 {bankPayments.map((p) => (
                   <div key={p.id} className="fee-history-item">
@@ -2098,7 +2102,7 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
                     </div>
                     <div className="fee-history-right">
                       <span className="fee-history-amount">{fmt(p.amount)}</span>
-                      <span className={`fee-item-badge status-${p.status || "pending"}`}>{p.status || "pending"}</span>
+                      <span className={`fee-item-badge status-${p.status || "pending"}`}>{t(p.status || "pending")}</span>
                     </div>
                   </div>
                 ))}
@@ -2108,7 +2112,7 @@ function StudentFeesPage({ session, onNavigate, themePreference, onThemeChange }
 
           <div className="fee-refresh-row">
             <button type="button" className="fee-refresh-btn" onClick={loadFinance}>
-              Refresh
+              {t("Refresh")}
             </button>
           </div>
         </div>
@@ -2150,6 +2154,7 @@ function filterRecipientsForRole(recipients = [], viewer = {}, fallbackClass = "
 }
 
 function StudentMessagesPage({ session, data, onMessageSend, onNavigate, themePreference, onThemeChange }) {
+  const { t } = useTranslation();
   const [messageData, setMessageData] = useState(data || { inbox: [], admin_contacts: [] });
   const [messages, setMessages] = useState((data?.inbox || []).slice(0, 50));
   const [loading, setLoading] = useState(false);
@@ -2226,7 +2231,7 @@ function StudentMessagesPage({ session, data, onMessageSend, onNavigate, themePr
       pageKicker="Messages" pageTitle="Messages">
       <section className="student-panel">
         <MessageInboxPanel
-          title="Your Messages"
+          title={t("Your Messages")}
           messages={messages}
           groups={groups}
           onLoadGroupDetail={handleLoadGroupDetail}
@@ -2239,13 +2244,14 @@ function StudentMessagesPage({ session, data, onMessageSend, onNavigate, themePr
           onDelete={handleDelete}
           onRefresh={loadMessages}
         />
-        {loading ? <p className="panel-empty compact">Checking for new messages...</p> : null}
+        {loading ? <p className="panel-empty compact">{t("Checking for new messages...")}</p> : null}
       </section>
     </StudentPageShell>
   );
 }
 
 function StudentResultsPage({ session, data, onNavigate, themePreference, onThemeChange }) {
+  const { t } = useTranslation();
   const [reportCard, setReportCard] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -2314,11 +2320,11 @@ function StudentResultsPage({ session, data, onNavigate, themePreference, onThem
       pageKicker="Academic Performance" pageTitle="Results">
       <section className="student-panel">
         {loading && !reportCard ? (
-          <p className="panel-empty">Loading results...</p>
+          <p className="panel-empty">{t("Loading results...")}</p>
         ) : error ? (
           <>
             <p className="form-feedback error">{error}</p>
-            <button type="button" className="student-primary-btn" onClick={handleLoadResults}>Retry</button>
+            <button type="button" className="student-primary-btn" onClick={handleLoadResults}>{t("Retry")}</button>
           </>
         ) : reportCard ? (
           <>
@@ -2327,25 +2333,25 @@ function StudentResultsPage({ session, data, onNavigate, themePreference, onThem
             {reportCard.scores && reportCard.scores.length ? (
               <ReportCardSheet report={reportCard} gradeScales={reportCard.grade_scales || []} elementId="student-results-report-card-image" />
             ) : (
-              <p className="panel-empty">No subjects have been scored yet.</p>
+              <p className="panel-empty">{t("No subjects have been scored yet.")}</p>
             )}
           </>
         ) : (
-          <p className="panel-empty">Click refresh to load your results.</p>
+          <p className="panel-empty">{t("Click refresh to load your results.")}</p>
         )}
         <div className="panel-form-actions">
           {reportCard && reportCard.scores && reportCard.scores.length ? (
             <>
               <button type="button" className="student-link-btn" onClick={handleDownloadReportPdf} disabled={pdfBusy}>
-                {pdfBusy ? <><Spinner size={12} /> Generating...</> : "Download as PDF"}
+                {pdfBusy ? <><Spinner size={12} /> {t("Generating...")}</> : t("Download as PDF")}
               </button>
               <button type="button" className="student-link-btn" onClick={handleDownloadReportPng} disabled={pngBusy}>
-                {pngBusy ? <><Spinner size={12} /> Generating...</> : "Download as Image"}
+                {pngBusy ? <><Spinner size={12} /> {t("Generating...")}</> : t("Download as Image")}
               </button>
             </>
           ) : null}
           <button type="button" className="student-link-btn" onClick={handleLoadResults} disabled={loading}>
-            {loading ? <><Spinner size={12} /> Refreshing...</> : "Refresh Results"}
+            {loading ? <><Spinner size={12} /> {t("Refreshing...")}</> : t("Refresh Results")}
           </button>
         </div>
       </section>
