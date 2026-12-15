@@ -5292,13 +5292,14 @@ function EditableStaffBioProfile({ session, open, onClose, onSaved, fallbackProf
 }
 
 function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, isRefreshing, onNavigate, onTabChange, onRefresh }) {
+  const { t } = useTranslation();
   const metrics = data.metrics || {};
   const exams = data.upcoming_assessments || [];
   const teacherProfile = data.profile || data.teacher || data.user || {};
   const teacherName = teacherProfile.name || teacherProfile.full_name || teacherProfile.email || "Teacher";
   const teacherAvatar = teacherProfile.profile_picture;
   const teacherInitials = userInitials({ full_name: teacherName });
-  const planningItemLabel = isNonK12School(session, data) ? "Course Outlines" : "Lesson Plans";
+  const planningItemLabel = isNonK12School(session, data) ? t("Course Outlines") : t("Lesson Plans");
   const [profileOpen, setProfileOpen] = useState(false);
   // Remember which URL failed (rather than a boolean) so uploading a new
   // picture gets a fresh attempt instead of staying stuck on initials.
@@ -5351,8 +5352,8 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
         onClose={() => setProfileOpen(false)}
         onSaved={onRefresh}
         fallbackProfile={teacherProfile}
-        title="Teacher profile"
-        subtitle="Editable biodata"
+        title={t("Teacher profile")}
+        subtitle={t("Editable biodata")}
       />
 
       <section className="screen-grid teacher-dashboard">
@@ -5361,10 +5362,10 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
             <LayoutDashboard size={22} strokeWidth={1.8} />
           </span>
           <div>
-            <p className="topbar-kicker">Welcome back, {teacherName}</p>
-            <h2>Teacher Dashboard</h2>
+            <p className="topbar-kicker">{t("Welcome back")}, {teacherName}</p>
+            <h2>{t("Teacher Dashboard")}</h2>
             <p>
-              {teacherProfile.specialization || "Teacher workspace"}
+              {teacherProfile.specialization || t("Teacher workspace")}
               {assignedSubjects.length ? ` · ${assignedSubjects.map((s) => s.name).join(", ")}` : ""}
               {schoolMotto ? ` · ${schoolMotto}` : ""}
             </p>
@@ -5373,8 +5374,8 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
             type="button"
             className="teacher-profile-button teacher-hero-profile-btn"
             onClick={() => setProfileOpen(true)}
-            aria-label="Edit teacher profile"
-            title="Edit profile"
+            aria-label={t("Edit teacher profile")}
+            title={t("Edit profile")}
           >
             {showAvatarImage ? (
               <img src={teacherAvatar} alt="" onError={() => setFailedAvatarUrl(teacherAvatar)} />
@@ -5392,7 +5393,7 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
         <div className="metric-grid">
           {/* Every card opens the tab where its number comes from. */}
           <MetricCard
-            label="Total Assessments"
+            label={t("Total Assessments")}
             value={metrics.total_assessments ?? 0}
             trend={`${metrics.published_assessments ?? 0} published`}
             icon="exam"
@@ -5400,23 +5401,23 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
             onClick={() => onTabChange?.("past-exams")}
           />
           <MetricCard
-            label="Upcoming"
+            label={t("Upcoming")}
             value={metrics.upcoming_assessments ?? 0}
-            trend="Scheduled ahead"
+            trend={t("Scheduled ahead")}
             icon="calendar"
             tone="violet"
             onClick={() => onTabChange?.("past-exams")}
           />
           <MetricCard
-            label="Pending Submissions"
+            label={t("Pending Submissions")}
             value={metrics.pending_submissions ?? 0}
-            trend="Awaiting grading"
+            trend={t("Awaiting grading")}
             icon="requests"
             tone="amber"
             onClick={() => onTabChange?.("theory-grading")}
           />
           <MetricCard
-            label="CBT Results"
+            label={t("CBT Results")}
             value={metrics.submitted_results ?? cbtResults.length}
             trend={`${cbtAverage}% average`}
             icon="results"
@@ -5424,12 +5425,12 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
             onClick={() => onTabChange?.("results")}
           />
           <MetricCard
-            label="Pending Advances"
+            label={t("Pending Advances")}
             value={metrics.pending_advances ?? 0}
             trend={
               teacherProfile.salary_balance != null
                 ? `Balance: ${NAIRA_SYMBOL}${Number(teacherProfile.salary_balance).toLocaleString()}`
-                : "Request via HR System"
+                : t("Request via HR System")
             }
             icon="money"
             tone="rose"
@@ -5437,12 +5438,12 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
           />
           {teacherProfile.advances_received != null && Number(teacherProfile.advances_received) > 0 ? (
             <MetricCard
-              label="Advance Received"
+              label={t("Advance Received")}
               value={`${NAIRA_SYMBOL}${Number(teacherProfile.advances_received).toLocaleString()}`}
               trend={
                 teacherProfile.salary_balance != null
                   ? `Salary balance: ${NAIRA_SYMBOL}${Number(teacherProfile.salary_balance).toLocaleString()}`
-                  : "Approved by admin"
+                  : t("Approved by admin")
               }
               icon="money"
               tone="violet"
@@ -5451,9 +5452,9 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
           ) : null}
           {teacherProfile.monthly_salary != null && Number(teacherProfile.monthly_salary) > 0 ? (
             <MetricCard
-              label="Monthly Salary"
+              label={t("Monthly Salary")}
               value={`${NAIRA_SYMBOL}${Number(teacherProfile.monthly_salary).toLocaleString()}`}
-              trend="Set by school admin"
+              trend={t("Set by school admin")}
               icon="money"
               tone="emerald"
               onClick={() => onTabChange?.("requests")}
@@ -5462,7 +5463,7 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
         </div>
 
         <article className="app-panel">
-          <h3>Subjects</h3>
+          <h3>{t("Subjects")}</h3>
           {assignedSubjects.length ? (
             <div className="pill-stack">
               {assignedSubjects.map((subject) => (
@@ -5472,13 +5473,13 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
               ))}
             </div>
           ) : (
-            <p className="panel-empty">No subjects provided yet.</p>
+            <p className="panel-empty">{t("No subjects provided yet.")}</p>
           )}
         </article>
 
         <article className="app-panel">
-          <h3>Quick Actions</h3>
-          <p className="panel-sub">Common teaching tasks and shortcuts</p>
+          <h3>{t("Quick Actions")}</h3>
+          <p className="panel-sub">{t("Common teaching tasks and shortcuts")}</p>
           <div className="quick-actions-grid">
             <button
               className="quick-action-card"
@@ -5488,7 +5489,7 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
               <div className="quick-action-icon"><DashboardIcon name="planning" className="inline-icon" /></div>
               <div className="quick-action-content">
                 <h4>{planningItemLabel}</h4>
-                <p>Open scheme of work and teacher notepad</p>
+                <p>{t("Open scheme of work and teacher notepad")}</p>
               </div>
             </button>
             <button
@@ -5498,8 +5499,8 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
             >
               <div className="quick-action-icon"><DashboardIcon name="results" className="inline-icon" /></div>
               <div className="quick-action-content">
-                <h4>Grade &amp; Rankings</h4>
-                <p>Submit marks and view class standings</p>
+                <h4>{t("Grade & Rankings")}</h4>
+                <p>{t("Submit marks and view class standings")}</p>
               </div>
             </button>
             <button
@@ -5509,8 +5510,8 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
             >
               <div className="quick-action-icon"><DashboardIcon name="exam" className="inline-icon" /></div>
               <div className="quick-action-content">
-                <h4>Theory Grading</h4>
-                <p>Score written answers waiting for a grade</p>
+                <h4>{t("Theory Grading")}</h4>
+                <p>{t("Score written answers waiting for a grade")}</p>
               </div>
             </button>
             <button
@@ -5520,8 +5521,8 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
             >
               <div className="quick-action-icon"><DashboardIcon name="requests" className="inline-icon" /></div>
               <div className="quick-action-content">
-                <h4>Leave & Advances</h4>
-                <p>Send HR leave or salary advance requests</p>
+                <h4>{t("Leave & Advances")}</h4>
+                <p>{t("Send HR leave or salary advance requests")}</p>
               </div>
             </button>
           </div>
@@ -5530,19 +5531,19 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
         <div className="panel-grid">
           <article className="app-panel">
             <div className="teacher-panel-head">
-              <h3>Upcoming Exams</h3>
+              <h3>{t("Upcoming Exams")}</h3>
               <button type="button" className="teacher-panel-link" onClick={() => onTabChange?.("past-exams")}>
-                View all
+                {t("View all")}
               </button>
             </div>
             {exams.length === 0 ? (
-              <p className="panel-empty">No upcoming assessments.</p>
+              <p className="panel-empty">{t("No upcoming assessments.")}</p>
             ) : (
               <ul className="teacher-upcoming-list">
                 {exams.map((exam) => (
                   <li key={exam.id} className="teacher-upcoming-item">
                     <div className="teacher-upcoming-main">
-                      <strong>{exam.title || "Untitled exam"}</strong>
+                      <strong>{exam.title || t("Untitled exam")}</strong>
                       {exam.class_name ? <span>{exam.class_name}</span> : null}
                     </div>
                     {exam.start_date ? <span className="teacher-upcoming-when">{formatDate(exam.start_date)}</span> : null}
@@ -5552,7 +5553,7 @@ function TeacherDashboard({ session, data = {}, onCreatePrompt, onNotifyExam, is
             )}
           </article>
         </div>
-        {isRefreshing ? <p className="field-note">Auto-refreshing...</p> : null}
+        {isRefreshing ? <p className="field-note">{t("Auto-refreshing...")}</p> : null}
       </section>
     </section>
   );
