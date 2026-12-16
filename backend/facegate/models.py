@@ -307,3 +307,33 @@ class ClassGateWindow(models.Model):
 
     def __str__(self):
         return f'{self.class_ref_id} {self.early_start:%H:%M}-{self.early_end:%H:%M} / {self.clockout_start:%H:%M}-{self.clockout_end:%H:%M}'
+
+
+class SchoolGateShift2(models.Model):
+    """A second whole-school clock-in / late / clock-out window, for a
+    school that runs two separate cohorts through the same face gate at
+    different times of day (e.g. a morning shift and an afternoon shift),
+    rather than one set of hours for everyone. One row per tenant, created
+    only when an admin actually sets shift 2 - no row means the school has
+    one shift, exactly like before this existed.
+
+    Face-gate taps try shift 1 (the school's GateSettings, or a class's own
+    ClassGateWindow) first, then fall back to this when shift 1's window
+    doesn't cover the tap's time at all - see
+    facegate.services.classify_gate_event. RFID gates never look at this
+    model; they only ever know about shift 1."""
+
+    id = models.BigAutoField(primary_key=True)
+    tenant = models.OneToOneField('core.SchoolTenant', on_delete=models.CASCADE, related_name='facegate_shift2')
+    early_start = models.TimeField()
+    early_end = models.TimeField()
+    clockout_start = models.TimeField()
+    clockout_end = models.TimeField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'School Gate Shift 2'
+        verbose_name_plural = 'School Gate Shift 2'
+
+    def __str__(self):
+        return f'{self.tenant_id} shift 2: {self.early_start:%H:%M}-{self.early_end:%H:%M} / {self.clockout_start:%H:%M}-{self.clockout_end:%H:%M}'

@@ -15,7 +15,7 @@ from hr.models import StaffAttendance, StaffProfile
 from rfid_attendance.services import _legacy_tenant_for_attendance
 from users.models import StudentProfile, User
 
-from .models import ClassGateWindow, FaceGateCommand, FaceGateDevice, FaceGateEnrollment, FaceGatePunch
+from .models import ClassGateWindow, FaceGateCommand, FaceGateDevice, FaceGateEnrollment, FaceGatePunch, SchoolGateShift2
 from .services import enroll_user_on_device, record_checkin
 from .tests import _make_student
 
@@ -205,6 +205,92 @@ class ClassTimesTests(_Base):
         self.assertEqual(FaceGatePunch.objects.get().outcome, "wallet_empty")
 
 
+class Shift2Tests(_Base):
+    """A school running two cohorts through the same face gate at
+    different times of day - shift 2 is a face-gate-only fallback tried
+    only when shift 1's window (the school's or a class's own) doesn't
+    cover the tap's time at all."""
+
+    def setUp(self):
+        super().setUp()
+        self.klass = Class.objects.create(tenant=self.legacy, name="JSS 1")
+        self.student = _make_student(self.school, "Shift", "Student", "SH001")
+        StudentProfile.objects.filter(user=self.student).update(current_class=self.klass)
+        self.enrollment = fresh(enroll_user_on_device(self.device, self.student))
+        patcher = patch("facegate.services.sms_wallet_is_dry", return_value=False)
+        sms = patch("rfid_attendance.views._send_gate_sms_from_wallet")
+        self.addCleanup(patcher.stop)
+        self.addCleanup(sms.stop)
+        patcher.start()
+        self.sms = sms.start()
+
+    def set_shift2(self):
+        # Shift 1 (GateSettings defaults) runs 07:30-16:00; shift 2 is an
+        # evening cohort entirely outside that span, with a gap in between.
+        SchoolGateShift2.objects.create(
+            tenant=self.school,
+            early_start=datetime.time(17, 0), early_end=datetime.time(18, 0),
+            clockout_start=datetime.time(20, 0), clockout_end=datetime.time(20, 30),
+        )
+
+    def test_without_shift2_a_tap_after_school_hours_is_unaffected(self):
+        self.assertFalse(record_checkin(self.device, self.enrollment, at(5, 0)))
+        self.assertEqual(FaceGatePunch.objects.get().outcome, "too_early")
+
+    def test_a_tap_after_shift_1_closes_uses_shift_2(self):
+        self.set_shift2()
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(17, 30)))
+        self.assertEqual(FaceGatePunch.objects.get().window, "early")
+        self.assertTrue(AttendanceRecord.objects.filter(student=self.student).exists())
+
+    def test_a_late_shift_2_tap_is_marked_late(self):
+        self.set_shift2()
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(19, 0)))
+        self.assertEqual(FaceGatePunch.objects.get().window, "late")
+
+    def test_a_shift_2_clock_out_tap_is_recorded(self):
+        self.set_shift2()
+        record_checkin(self.device, self.enrollment, at(17, 30))
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(20, 15)))
+        record = AttendanceRecord.objects.get(student=self.student)
+        self.assertIsNotNone(record.clock_out_at)
+
+    def test_the_gap_between_shifts_is_still_too_early(self):
+        self.set_shift2()
+        self.assertFalse(record_checkin(self.device, self.enrollment, at(16, 30)))
+        self.assertEqual(FaceGatePunch.objects.get().outcome, "too_early")
+
+    def test_shift_1_wins_when_its_own_window_covers_the_tap(self):
+        self.set_shift2()
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(8, 0)))
+        self.assertEqual(FaceGatePunch.objects.get().window, "early")
+
+    def test_shift_2_applies_on_top_of_a_class_override(self):
+        ClassGateWindow.objects.create(
+            tenant=self.school, class_ref=self.klass,
+            early_start=datetime.time(9, 0), early_end=datetime.time(10, 0),
+            clockout_start=datetime.time(12, 0), clockout_end=datetime.time(14, 0),
+        )
+        self.set_shift2()
+        self.assertTrue(record_checkin(self.device, self.enrollment, at(17, 30)))
+        self.assertEqual(FaceGatePunch.objects.get().window, "early")
+
+    def test_staff_also_get_the_shift_2_fallback(self):
+        self.set_shift2()
+        staff, enrollment = self.staff_member("stf@shift2.test")
+        self.assertTrue(record_checkin(self.device, enrollment, at(19, 0)))
+        self.assertEqual(TeacherAttendance.objects.get(teacher=staff).status, "late")
+
+    def test_classify_event_called_directly_ignores_shift2(self):
+        # RFID gates call GateSettings.classify_event directly, never
+        # classify_gate_event - confirms shift 2 can never reach them.
+        self.set_shift2()
+        from rfid_attendance.views import get_or_create_gate_settings
+
+        gate_settings = get_or_create_gate_settings(self.school)
+        self.assertEqual(gate_settings.classify_event(datetime.time(17, 30)), "other")
+
+
 class FleetTimesApiTests(_Base):
     def setUp(self):
         super().setUp()
@@ -292,6 +378,61 @@ class FleetTimesApiTests(_Base):
         client.force_authenticate(teacher)
         self.assertEqual(client.get(self.base).status_code, 403)
         self.assertEqual(client.post(self.base + "set/", {}, format="json").status_code, 403)
+
+
+class Shift2ApiTests(_Base):
+    def setUp(self):
+        super().setUp()
+        self.admin = User.objects.create_user(email="sa@shift2api.test", password="x", role="super_admin")
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        self.base = f"/api/facegate/fleet/schools/{self.school.id}/gate-times/"
+
+    def school_times(self, **shift2_over):
+        body = {"early_start": "07:30", "early_end": "08:30", "clockout_start": "13:00", "clockout_end": "16:00"}
+        body.update(shift2_over)
+        return body
+
+    def post_school_times(self, **shift2_over):
+        cache.clear()
+        return self.client.post(self.base + "school/", self.school_times(**shift2_over), format="json")
+
+    def test_shift2_is_null_by_default(self):
+        self.assertIsNone(self.client.get(self.base).json()["school"]["shift2"])
+
+    def test_setting_all_four_shift2_times_saves_them(self):
+        response = self.post_school_times(
+            shift2_early_start="17:00", shift2_early_end="18:00",
+            shift2_clockout_start="20:00", shift2_clockout_end="20:30",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        shift2 = self.client.get(self.base).json()["school"]["shift2"]
+        self.assertEqual(
+            (shift2["early_start"], shift2["early_end"], shift2["clockout_start"], shift2["clockout_end"]),
+            ("17:00", "18:00", "20:00", "20:30"),
+        )
+
+    def test_giving_only_some_shift2_times_is_rejected(self):
+        response = self.post_school_times(shift2_early_start="17:00", shift2_early_end="18:00")
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(self.client.get(self.base).json()["school"]["shift2"])
+
+    def test_leaving_shift2_blank_clears_it(self):
+        self.post_school_times(
+            shift2_early_start="17:00", shift2_early_end="18:00",
+            shift2_clockout_start="20:00", shift2_clockout_end="20:30",
+        )
+        self.post_school_times()
+        self.assertIsNone(self.client.get(self.base).json()["school"]["shift2"])
+        self.assertFalse(SchoolGateShift2.objects.exists())
+
+    def test_shift2_times_must_be_in_order(self):
+        response = self.post_school_times(
+            shift2_early_start="18:00", shift2_early_end="17:00",
+            shift2_clockout_start="20:00", shift2_clockout_end="20:30",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(SchoolGateShift2.objects.exists())
 
 
 class FleetStaffApiTests(_Base):

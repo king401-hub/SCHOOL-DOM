@@ -416,6 +416,19 @@ async function loadFgTimes(force) {
           <label style="font-size:11.5px;color:var(--muted);">Late from<br>${input('s-early_end', s.early_end, '')}</label>
           <label style="font-size:11.5px;color:var(--muted);">Clock-out opens<br>${input('s-clockout_start', s.clockout_start, '')}</label>
           <label style="font-size:11.5px;color:var(--muted);">Clock-out closes<br>${input('s-clockout_end', s.clockout_end, '')}</label>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:14px;">
+          <input type="checkbox" id="fg-shift2-toggle" ${s.shift2 ? 'checked' : ''} style="width:15px;height:15px;" />
+          <label for="fg-shift2-toggle" style="font-weight:700;font-size:13px;">Shift 2</label>
+          <span style="font-size:12px;color:var(--muted);">For a school running a second cohort through the face gate at a different time of day. Face gates only - RFID gates always use the times above.</span>
+        </div>
+        <div style="display:${s.shift2 ? 'flex' : 'none'};gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:10px;" id="fg-school-shift2-times">
+          <label style="font-size:11.5px;color:var(--muted);">Clock-in opens<br>${input('s-shift2_early_start', s.shift2?.early_start, '')}</label>
+          <label style="font-size:11.5px;color:var(--muted);">Late from<br>${input('s-shift2_early_end', s.shift2?.early_end, '')}</label>
+          <label style="font-size:11.5px;color:var(--muted);">Clock-out opens<br>${input('s-shift2_clockout_start', s.shift2?.clockout_start, '')}</label>
+          <label style="font-size:11.5px;color:var(--muted);">Clock-out closes<br>${input('s-shift2_clockout_end', s.shift2?.clockout_end, '')}</label>
+        </div>
+        <div style="margin-top:12px;">
           <button class="btn btn-primary" id="fg-school-times-save" style="padding:9px 16px;font-size:12.5px;">Save school times</button>
         </div>
       </div>
@@ -434,6 +447,9 @@ async function loadFgTimes(force) {
         </tr>`).join('') || '<tr><td colspan="6" style="padding:18px;text-align:center;color:var(--muted);">This school has no classes yet.</td></tr>'}
       </tbody></table>`;
     $('#fg-school-times-save').addEventListener('click', saveFgSchoolTimes);
+    $('#fg-shift2-toggle').addEventListener('change', e => {
+      $('#fg-school-shift2-times').style.display = e.target.checked ? 'flex' : 'none';
+    });
     $all('[data-fg-time-save]').forEach(l => l.addEventListener('click', () => saveFgTimes(l.dataset.fgTimeSave)));
     $all('[data-fg-time-reset]').forEach(l => l.addEventListener('click', () => saveFgTimes(l.dataset.fgTimeReset, true)));
   } catch (err) { handleApiError(err); }
@@ -462,6 +478,11 @@ async function saveFgSchoolTimes() {
   ['early_start', 'early_end', 'clockout_start', 'clockout_end'].forEach(f => {
     body[f] = document.querySelector('#fg-school-times .s-' + f).value;
   });
+  if ($('#fg-shift2-toggle').checked) {
+    ['early_start', 'early_end', 'clockout_start', 'clockout_end'].forEach(f => {
+      body['shift2_' + f] = document.querySelector('#fg-school-shift2-times .s-shift2_' + f).value;
+    });
+  }
   try {
     showToast((await API.post(`/api/facegate/fleet/schools/${d.school_id}/gate-times/school/`, body)).message);
     loadFgTimes(true);

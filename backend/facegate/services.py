@@ -37,6 +37,7 @@ from .models import (
     FaceGateDevice,
     FaceGateEnrollment,
     FaceGatePunch,
+    SchoolGateShift2,
 )
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,29 @@ def windows_for_student(school, gate_settings, student_profile):
     return windows
 
 
+def classify_gate_event(school, windows, check_time):
+    """classify_event, with a face-gate-only fallback to the school's
+    second shift. Tries shift 1 (`windows` - either the school's
+    GateSettings or a class's own ClassGateWindow) first; if that window
+    doesn't cover check_time at all ('too_early' or 'other'), and the
+    school has a shift 2 configured, that's tried next and its verdict
+    wins. A school with no shift 2 row behaves exactly as before this
+    existed. RFID gates call GateSettings.classify_event directly and
+    never go through this, so they can never be affected by shift 2."""
+    event = windows.classify_event(check_time)
+    if event in ('early', 'late', 'clockout'):
+        return event
+    shift2 = SchoolGateShift2.objects.filter(tenant=school).first()
+    if shift2 is None:
+        return event
+    shift2_windows = copy.copy(windows)
+    shift2_windows.early_start = shift2.early_start
+    shift2_windows.early_end = shift2.early_end
+    shift2_windows.clockout_start = shift2.clockout_start
+    shift2_windows.clockout_end = shift2.clockout_end
+    return shift2_windows.classify_event(check_time)
+
+
 def _log_punch(device, enrollment, user, person_type, occurred_at, window, action, outcome):
     FaceGatePunch.objects.update_or_create(
         device=device, user=user, occurred_at=occurred_at,
@@ -224,7 +248,7 @@ def _record_student_checkin(device, enrollment, occurred_at):
     student_profile = user.student_profile
     school = device.tenant
     windows = windows_for_student(school, get_or_create_gate_settings(school), student_profile)
-    event = windows.classify_event(occurred_at.time())
+    event = classify_gate_event(school, windows, occurred_at.time())
     punch = (device, enrollment, user, FaceGatePunch.PERSON_STUDENT, occurred_at, event)
     if event == 'too_early':
         _log_punch(*punch, 'none', 'too_early')
@@ -301,7 +325,7 @@ def _record_staff_checkin(device, enrollment, occurred_at):
 
     user = enrollment.user
     school = device.tenant
-    event = get_or_create_gate_settings(school).classify_event(occurred_at.time())
+    event = classify_gate_event(school, get_or_create_gate_settings(school), occurred_at.time())
     punch = (device, enrollment, user, FaceGatePunch.PERSON_STAFF, occurred_at, event)
     FaceGateEnrollment.objects.filter(pk=enrollment.pk).update(last_note_time=occurred_at)
     if event == 'too_early':

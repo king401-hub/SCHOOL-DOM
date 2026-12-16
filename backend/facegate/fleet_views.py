@@ -32,6 +32,7 @@ from .models import (
     FaceGateDevice,
     FaceGateEnrollment,
     FaceGatePunch,
+    SchoolGateShift2,
 )
 from .services import (
     _school_tzinfo,
@@ -580,6 +581,7 @@ def fleet_gate_times(request, school_id):
     from rfid_attendance.views import get_or_create_gate_settings
 
     settings_row = get_or_create_gate_settings(school)
+    shift2_row = SchoolGateShift2.objects.filter(tenant=school).first()
     overrides = {w.class_ref_id: w for w in ClassGateWindow.objects.filter(tenant=school)}
     classes = []
     for klass in _school_classes(school):
@@ -598,15 +600,22 @@ def fleet_gate_times(request, school_id):
             'id': str(school.id), 'name': school.name,
             'early_start': _time_str(settings_row.early_start), 'early_end': _time_str(settings_row.early_end),
             'clockout_start': _time_str(settings_row.clockout_start), 'clockout_end': _time_str(settings_row.clockout_end),
+            'shift2': None if shift2_row is None else {
+                'early_start': _time_str(shift2_row.early_start), 'early_end': _time_str(shift2_row.early_end),
+                'clockout_start': _time_str(shift2_row.clockout_start), 'clockout_end': _time_str(shift2_row.clockout_end),
+            },
         },
         'classes': classes,
     })
 
 
-def _validated_times(data):
-    """(times dict, error message). Four HH:MM values in strictly increasing order."""
+def _validated_times(data, prefix=''):
+    """(times dict, error message). Four HH:MM values in strictly increasing
+    order, read from data[prefix + field] - prefix lets the same validator
+    cover shift 2's fields (e.g. 'shift2_early_start') without duplicating
+    this function."""
     fields = ('early_start', 'early_end', 'clockout_start', 'clockout_end')
-    times = {f: _parse_time(data.get(f)) for f in fields}
+    times = {f: _parse_time(data.get(prefix + f)) for f in fields}
     if any(t is None for t in times.values()):
         return None, 'Enter all four times as HH:MM, for example 07:30.'
     ordered = [times[f] for f in fields]
@@ -615,13 +624,23 @@ def _validated_times(data):
     return times, None
 
 
+SHIFT2_FIELDS = ('shift2_early_start', 'shift2_early_end', 'shift2_clockout_start', 'shift2_clockout_end')
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def fleet_gate_times_school(request, school_id):
-    """Set the whole school's clock-in / late / clock-out times. These are the
-    school's gate settings, the same ones the RFID gates read, so a change here
-    applies to them too, to staff on face gates, and to every class without its
-    own times."""
+    """Set the whole school's clock-in / late / clock-out times (shift 1).
+    These are the school's gate settings, the same ones the RFID gates read,
+    so a change here applies to them too, to staff on face gates, and to
+    every class without its own times.
+
+    Optionally also sets shift 2 - a second window for a school that runs a
+    separate cohort through the same face gate at a different time of day.
+    Shift 2 is face-gate-only (see facegate.services.classify_gate_event);
+    RFID gates never see it. Leaving all four shift2_* fields blank clears
+    shift 2 (back to one shift); giving some but not all of them is a
+    validation error, same as shift 1."""
     forbidden = _require_superadmin(request.user)
     if forbidden:
         return forbidden
@@ -631,12 +650,28 @@ def fleet_gate_times_school(request, school_id):
     times, error = _validated_times(request.data)
     if error:
         return _bad(error)
+
+    shift2_given = [f for f in SHIFT2_FIELDS if str(request.data.get(f) or '').strip()]
+    shift2_times = None
+    if shift2_given:
+        if len(shift2_given) < len(SHIFT2_FIELDS):
+            return _bad('Shift 2 needs all four times, or leave them all blank to turn it off.')
+        shift2_times, shift2_error = _validated_times(request.data, prefix='shift2_')
+        if shift2_error:
+            return _bad(shift2_error)
+
     from rfid_attendance.views import get_or_create_gate_settings
 
     settings_row = get_or_create_gate_settings(school)
     for field, value in times.items():
         setattr(settings_row, field, value)
     settings_row.save(update_fields=[*times, 'updated_at'])
+
+    if shift2_times:
+        SchoolGateShift2.objects.update_or_create(tenant=school, defaults=shift2_times)
+    else:
+        SchoolGateShift2.objects.filter(tenant=school).delete()
+
     return Response({'success': True, 'message': f'School times saved for {school.name}.'})
 
 

@@ -6,6 +6,7 @@ from .models import (
     FaceGateDevice,
     FaceGateEnrollment,
     FaceGatePunch,
+    SchoolGateShift2,
 )
 
 
@@ -47,3 +48,8 @@ class FaceGatePunchAdmin(admin.ModelAdmin):
 class ClassGateWindowAdmin(admin.ModelAdmin):
     list_display = ['tenant', 'class_ref', 'early_start', 'early_end', 'clockout_start', 'clockout_end']
     list_filter = ['tenant']
+
+
+@admin.register(SchoolGateShift2)
+class SchoolGateShift2Admin(admin.ModelAdmin):
+    list_display = ['tenant', 'early_start', 'early_end', 'clockout_start', 'clockout_end']
