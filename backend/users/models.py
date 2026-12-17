@@ -350,7 +350,15 @@ class StudentProfile(models.Model):
     previous_school_report = models.FileField(upload_to='students/documents/', null=True, blank=True)
     id_card_generated_at = models.DateTimeField(null=True, blank=True)
     id_card_viewed_at = models.DateTimeField(null=True, blank=True)
-    
+
+    # Which "last active date" (possibly null, meaning never attended) the
+    # automatic inactivity follow-up SMS was last sent for - lets the daily
+    # job send exactly one SMS per inactivity streak instead of resending
+    # every day the student stays inactive. Cleared implicitly: once the
+    # student attends again, last_active moves past this value, so a later
+    # streak triggers a fresh SMS.
+    inactivity_follow_up_sms_sent_for = models.DateField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     

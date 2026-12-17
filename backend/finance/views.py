@@ -102,6 +102,7 @@ from finance.services import (
     get_or_create_admin_wallet,
     get_or_create_activation_credit_pool,
     get_or_create_student_activation_credit,
+    include_student_in_activation_credits,
     initialize_activation_credit_purchase,
     initialize_payment_transaction,
     process_due_fees,
@@ -3188,6 +3189,31 @@ def admin_activation_credit_assign(request):
             "pool": ActivationCreditPoolSerializer(result["pool"]).data,
         }
     )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def admin_activation_credit_include(request):
+    """Clear a student's auto-exclusion from activation token assignment
+    (see finance.services.include_student_in_activation_credits)."""
+    user = request.user
+    if user.role not in FINANCE_ROLES:
+        return Response({"success": False, "message": "Finance access required."}, status=status.HTTP_403_FORBIDDEN)
+
+    student_id = request.data.get("student_id")
+    try:
+        credit = include_student_in_activation_credits(user.tenant, student_id, actor=user)
+    except ValueError as exc:
+        return Response({"success": False, "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    record_finance_activity(
+        user.tenant,
+        user,
+        "token_exclusion_cleared",
+        "Included a student back for activation token assignment.",
+        reference=str(student_id),
+    )
+    return Response({"success": True, "message": "Student included back for activation token assignment."})
 
 
 @api_view(["POST", "PATCH"])

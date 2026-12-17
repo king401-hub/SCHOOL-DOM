@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import io
 import os
@@ -44,6 +44,9 @@ from finance.services import (
     _sms_safe_text,
     activation_credit_bonus_for_purchase,
     adjust_sms_wallet,
+    assign_monthly_activation_credits,
+    include_student_in_activation_credits,
+    update_student_activation_alerts,
     allocate_split_payment,
     apply_bank_payment_to_student,
     build_paystack_receipt_message,
@@ -350,6 +353,107 @@ class ActivationCreditBonusTests(TestCase):
 
         self.assertEqual(result["status"], "ignored")
         self.assertFalse(Transaction.objects.filter(paystack_ref="CRPNOTREAL00000").exists())
+
+
+class ActivationCreditExclusionTests(TestCase):
+    """A student with no login credit and no activity gets auto-excluded
+    from token assignment after 15 days inactive (see
+    update_student_activation_alerts). Before include_student_in_activation_credits
+    existed, there was no way back in: assign_monthly_activation_credits
+    refuses an excluded student outright (finance/services.py:3952-3953), and
+    the only code path that clears the flag requires an already-active login
+    credit, which can never happen while assignment is blocked - a dead end."""
+
+    def setUp(self):
+        self.school = SchoolTenant.objects.create(
+            name="Exclusion School", schema_name="exclusion_school", is_active=True,
+        )
+        self.admin = User.objects.create_user(
+            email="admin@exclusion.test", password="AdminPass123", role="school_admin",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        self.student_user = User.objects.create_user(
+            email="student@exclusion.test", password="StudentPass123", role="student",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        self.profile = StudentProfile.objects.create(
+            user=self.student_user, student_id="STU-EXCL-1", admission_number="ADM-EXCL-1",
+            admission_date=timezone.now().date(), guardian_name="Guardian", guardian_relation="Parent",
+        )
+        self.credit = get_or_create_student_activation_credit(self.profile)
+        self.credit.inactive_since = timezone.localdate() - timedelta(days=20)
+        self.credit.save(update_fields=["inactive_since"])
+        update_student_activation_alerts(self.school)
+        self.credit.refresh_from_db()
+        self.assertTrue(self.credit.is_excluded_from_auto_deductions)
+
+        pool = get_or_create_activation_credit_pool(self.school)
+        pool.balance = 10
+        pool.save(update_fields=["balance"])
+
+    def test_assigning_a_token_to_an_excluded_student_is_refused(self):
+        with self.assertRaises(ValueError):
+            assign_monthly_activation_credits(
+                self.school, scope="student", student_id=str(self.profile.id), actor=self.admin,
+            )
+
+    def test_include_student_clears_the_exclusion(self):
+        included_credit = include_student_in_activation_credits(self.school, str(self.profile.id), actor=self.admin)
+        self.assertFalse(included_credit.is_excluded_from_auto_deductions)
+        self.assertIsNone(included_credit.inactive_since)
+        self.assertIsNone(included_credit.inactive_flagged_at)
+
+    def test_included_student_can_then_be_assigned_a_token(self):
+        include_student_in_activation_credits(self.school, str(self.profile.id), actor=self.admin)
+        result = assign_monthly_activation_credits(
+            self.school, scope="student", student_id=str(self.profile.id), actor=self.admin,
+        )
+        self.assertEqual(result["assigned"], 1)
+
+    def test_including_a_student_who_is_not_excluded_raises(self):
+        include_student_in_activation_credits(self.school, str(self.profile.id), actor=self.admin)
+        with self.assertRaises(ValueError):
+            include_student_in_activation_credits(self.school, str(self.profile.id), actor=self.admin)
+
+    def test_including_an_unknown_student_raises(self):
+        with self.assertRaises(ValueError):
+            include_student_in_activation_credits(self.school, str(uuid.uuid4()), actor=self.admin)
+
+    def test_including_a_student_from_another_school_raises(self):
+        other_school = SchoolTenant.objects.create(name="Other Excl School", schema_name="other_excl_school")
+        with self.assertRaises(ValueError):
+            include_student_in_activation_credits(other_school, str(self.profile.id), actor=self.admin)
+
+    def test_admin_endpoint_includes_the_student_back(self):
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+        response = client.post(
+            "/api/finance/admin/activation-credits/include/", {"student_id": str(self.profile.id)}, format="json",
+        )
+        self.assertEqual(response.status_code, 200, getattr(response, "data", response))
+        self.credit.refresh_from_db()
+        self.assertFalse(self.credit.is_excluded_from_auto_deductions)
+
+    def test_admin_endpoint_rejects_an_already_included_student(self):
+        include_student_in_activation_credits(self.school, str(self.profile.id), actor=self.admin)
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+        response = client.post(
+            "/api/finance/admin/activation-credits/include/", {"student_id": str(self.profile.id)}, format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_a_teacher_cannot_use_the_include_endpoint(self):
+        teacher = User.objects.create_user(
+            email="teacher@exclusion.test", password="TeacherPass123", role="teacher",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        client = APIClient()
+        client.force_authenticate(user=teacher)
+        response = client.post(
+            "/api/finance/admin/activation-credits/include/", {"student_id": str(self.profile.id)}, format="json",
+        )
+        self.assertEqual(response.status_code, 403)
 
 
 class SchoolGatePaymentVerificationTests(TestCase):

@@ -6300,6 +6300,19 @@ def inactive_students(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
+    # Opportunistic trigger for the automatic follow-up SMS job - there's no
+    # confirmed Celery worker in production (see config/celery.py's
+    # flag-inactive-students-style beat entries), so this view load (the
+    # dashboard's Inactive Students widget and the Attendance page both hit
+    # it) is what actually guarantees the job runs, the same pattern
+    # finance.services.generate_due_subscription_invoices relies on. A cron
+    # entry for `manage.py send_inactive_student_follow_up_sms` covers
+    # schools too, so a quiet school with no admin logins still gets it.
+    try:
+        send_automatic_inactivity_follow_up_sms(user.tenant)
+    except Exception:
+        logger.exception("Automatic inactivity follow-up SMS failed for tenant %s", user.tenant_id)
+
     today = timezone.localdate()
     cutoff_date = today - timedelta(days=INACTIVITY_WINDOW_DAYS)
 
@@ -6393,14 +6406,8 @@ def send_inactive_student_follow_up_sms(request, student_id):
     last_active = AttendanceRecord.objects.filter(
         tenant=attendance_tenant, student_id=profile.user_id, status__in=["present", "late"],
     ).aggregate(last=Max("date"))["last"]
-    since_text = f"since {last_active.strftime('%d %b %Y')}" if last_active else "this term"
-
-    student_name = profile.user.get_full_name() or profile.user.email
     school_name = getattr(user.tenant, "name", "the school")
-    message = (
-        f"Dear {profile.guardian_name or 'Parent/Guardian'}, {student_name} has not been seen at "
-        f"{school_name} {since_text}. Please contact the school if there's anything we should know."
-    )
+    message = _inactive_student_follow_up_message(profile, last_active, school_name)
 
     try:
         log = send_wallet_sms(
@@ -6414,10 +6421,107 @@ def send_inactive_student_follow_up_sms(request, student_id):
         return Response(
             {"success": False, "message": sms_failure_reason(log)}, status=status.HTTP_502_BAD_GATEWAY,
         )
+    # This manual send counts as this streak's follow-up too, so the
+    # automatic job (see send_automatic_inactivity_follow_up_sms) doesn't
+    # text the same guardian again a day later for the same absence.
+    profile.inactivity_follow_up_sms_sent_for = (
+        last_active if last_active is not None else _NEVER_ACTIVE_FOLLOW_UP_MARKER
+    )
+    profile.save(update_fields=["inactivity_follow_up_sms_sent_for"])
     return Response(
         {"success": True, "message": f"Follow-up SMS sent to {profile.guardian_name or 'guardian'}."},
         status=status.HTTP_201_CREATED,
     )
+
+
+INACTIVITY_FOLLOW_UP_SMS_DAYS = 7
+
+# Stand-in for "last_active is None" (never attended at all) when recording
+# which streak a follow-up SMS was sent for - distinguishes that case from a
+# brand-new StudentProfile's inactivity_follow_up_sms_sent_for, which is also
+# None by default but means "no SMS sent yet".
+_NEVER_ACTIVE_FOLLOW_UP_MARKER = date(1900, 1, 1)
+
+
+def _inactive_student_follow_up_message(profile, last_active, school_name):
+    since_text = f"since {last_active.strftime('%d %b %Y')}" if last_active else "this term"
+    student_name = profile.user.get_full_name() or profile.user.email
+    return (
+        f"Dear {profile.guardian_name or 'Parent/Guardian'}, we hope all is well. {student_name} "
+        f"hasn't been seen at {school_name} {since_text}. We're concerned and hope everything is "
+        f"okay. Kindly check in with us."
+    )
+
+
+def send_automatic_inactivity_follow_up_sms(school):
+    """Nudge guardians of students who have gone INACTIVITY_FOLLOW_UP_SMS_DAYS
+    with no present/late attendance, as long as the admin hasn't already
+    suspended the account (see InactiveStudentsPanel's Suspend button, which
+    sets user.is_active=False) - one SMS per inactivity streak, tracked via
+    StudentProfile.inactivity_follow_up_sms_sent_for so a student who keeps
+    not showing up isn't texted again every day this job runs."""
+    from rfid_attendance.services import _legacy_tenant_for_attendance
+
+    from finance.models import SmsMessageLog
+    from finance.services import (
+        InsufficientSmsCreditsError,
+        SmsWalletLockedError,
+        normalize_phone_number,
+        send_wallet_sms,
+    )
+
+    today = timezone.localdate()
+    cutoff_date = today - timedelta(days=INACTIVITY_FOLLOW_UP_SMS_DAYS)
+
+    candidates = StudentProfile.objects.select_related("user").filter(
+        user__tenant=school,
+        user__role="student",
+        user__is_active=True,
+        admission_date__lte=cutoff_date,
+    )
+    if not candidates.exists():
+        return 0
+
+    attendance_tenant = _legacy_tenant_for_attendance(school)
+    last_active_by_user_id = dict(
+        AttendanceRecord.objects.filter(
+            tenant=attendance_tenant,
+            student_id__in=candidates.values_list("user_id", flat=True),
+            status__in=["present", "late"],
+        )
+        .values("student_id")
+        .annotate(last_active=Max("date"))
+        .values_list("student_id", "last_active")
+    )
+
+    school_name = getattr(school, "name", "the school")
+    sent = 0
+    for profile in candidates:
+        last_active = last_active_by_user_id.get(profile.user_id)
+        if last_active is not None and last_active >= cutoff_date:
+            continue
+        streak_marker = last_active if last_active is not None else _NEVER_ACTIVE_FOLLOW_UP_MARKER
+        if profile.inactivity_follow_up_sms_sent_for == streak_marker:
+            continue
+        phone = normalize_phone_number(profile.guardian_phone) if profile.guardian_phone else ""
+        if not phone:
+            continue
+
+        message = _inactive_student_follow_up_message(profile, last_active, school_name)
+        try:
+            log = send_wallet_sms(
+                school, phone, message, category=SmsMessageLog.PARENT_ALERT,
+                narration="Inactive student follow-up (auto)",
+            )
+        except (InsufficientSmsCreditsError, SmsWalletLockedError):
+            continue
+        if log.delivery_status not in (SmsMessageLog.SENT, SmsMessageLog.DELIVERED):
+            continue
+
+        profile.inactivity_follow_up_sms_sent_for = streak_marker
+        profile.save(update_fields=["inactivity_follow_up_sms_sent_for"])
+        sent += 1
+    return sent
 
 
 def _reconcile_stuck_child_monitor_payments(parents):

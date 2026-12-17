@@ -5609,6 +5609,20 @@ class InactiveStudentsAPITests(TestCase):
         ids = {row["id"] for row in response.data["students"]}
         self.assertEqual(ids, {str(self.stale_profile.id), str(self.never_seen_profile.id)})
 
+    @patch("users.app_views.send_automatic_inactivity_follow_up_sms")
+    def test_loading_the_list_opportunistically_runs_the_automatic_follow_up_job(self, mock_run):
+        # No confirmed Celery worker in production - this view load is what
+        # actually guarantees the automatic follow-up SMS job runs.
+        response = self.client.get("/api/app/students/inactive/")
+        self.assertEqual(response.status_code, 200, getattr(response, "data", response))
+        mock_run.assert_called_once_with(self.school)
+
+    @patch("users.app_views.send_automatic_inactivity_follow_up_sms")
+    def test_a_failure_in_the_automatic_job_does_not_break_the_list(self, mock_run):
+        mock_run.side_effect = RuntimeError("boom")
+        response = self.client.get("/api/app/students/inactive/")
+        self.assertEqual(response.status_code, 200, getattr(response, "data", response))
+
     def test_never_seen_student_has_no_last_active_date(self):
         response = self.client.get("/api/app/students/inactive/")
         row = next(r for r in response.data["students"] if r["id"] == str(self.never_seen_profile.id))
@@ -5703,6 +5717,162 @@ class InactiveStudentsAPITests(TestCase):
         self.client.force_authenticate(user=teacher)
         response = self.client.post(f"/api/app/students/inactive/{self.stale_profile.id}/follow-up-sms/")
         self.assertEqual(response.status_code, 403)
+
+
+class AutomaticInactivityFollowUpSmsTests(TestCase):
+    """The daily job (users.app_views.send_automatic_inactivity_follow_up_sms,
+    run via `manage.py send_inactive_student_follow_up_sms`) texts a guardian
+    once a student has gone INACTIVITY_FOLLOW_UP_SMS_DAYS (7) with no
+    present/late attendance, unless the admin has already suspended the
+    account - and sends at most one SMS per inactivity streak."""
+
+    def setUp(self):
+        self.school = SchoolTenant.objects.create(
+            name="Auto Follow Up School", schema_name="auto_follow_up_school", is_active=True,
+        )
+        self.legacy_tenant = Tenant.objects.create(name=self.school.name, slug=self.school.schema_name)
+        self.classroom = Class.objects.create(name="Grade 5", section="A", tenant=self.legacy_tenant)
+        self.today = timezone.localdate()
+        self.long_admitted = self.today - timedelta(days=60)
+
+        def _make_student(email, student_id, guardian_phone, *, active=True):
+            user = User.objects.create_user(
+                email=email, password="StudentPass123", first_name="Auto", last_name="Student",
+                role="student", tenant=self.school, is_active=active, is_verified=True,
+            )
+            profile = StudentProfile.objects.create(
+                user=user, student_id=student_id, admission_number=f"ADM-{student_id}",
+                admission_date=self.long_admitted, guardian_name="Guardian", guardian_phone=guardian_phone,
+                guardian_relation="Parent", current_class=self.classroom,
+            )
+            return user, profile
+
+        self.stale_student, self.stale_profile = _make_student(
+            "autostale@school.edu", "STU-AUTO-1", "+15550004441"
+        )
+        self.recent_student, self.recent_profile = _make_student(
+            "autorecent@school.edu", "STU-AUTO-2", "+15550004442"
+        )
+        self.suspended_student, self.suspended_profile = _make_student(
+            "autosuspended@school.edu", "STU-AUTO-3", "+15550004443", active=False
+        )
+
+        AttendanceRecord.objects.create(
+            student=self.stale_student, class_group=self.classroom,
+            date=self.today - timedelta(days=10), status="present", tenant=self.legacy_tenant,
+        )
+        AttendanceRecord.objects.create(
+            student=self.recent_student, class_group=self.classroom,
+            date=self.today - timedelta(days=2), status="present", tenant=self.legacy_tenant,
+        )
+        AttendanceRecord.objects.create(
+            student=self.suspended_student, class_group=self.classroom,
+            date=self.today - timedelta(days=10), status="present", tenant=self.legacy_tenant,
+        )
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_sends_sms_for_a_student_inactive_a_week_or_more(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_automatic_inactivity_follow_up_sms
+
+        get_or_create_sms_wallet(self.school)
+        sent = send_automatic_inactivity_follow_up_sms(self.school)
+        self.assertEqual(sent, 1)
+        mock_send.assert_called_once()
+        self.assertEqual(mock_send.call_args[0][0], normalize_phone_number(self.stale_profile.guardian_phone))
+        message = mock_send.call_args[0][1]
+        self.assertIn("we hope all is well", message)
+        self.assertIn("We're concerned and hope everything is okay", message)
+        self.assertIn(self.stale_student.get_full_name(), message)
+        log = SmsMessageLog.objects.get(category=SmsMessageLog.PARENT_ALERT)
+        self.assertEqual(log.delivery_status, SmsMessageLog.SENT)
+        self.stale_profile.refresh_from_db()
+        self.assertEqual(
+            self.stale_profile.inactivity_follow_up_sms_sent_for, self.today - timedelta(days=10)
+        )
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_does_not_text_a_student_inactive_for_under_a_week(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_automatic_inactivity_follow_up_sms
+
+        get_or_create_sms_wallet(self.school)
+        sent = send_automatic_inactivity_follow_up_sms(self.school)
+        recipients = [call.args[0] for call in mock_send.call_args_list]
+        self.assertNotIn(normalize_phone_number(self.recent_profile.guardian_phone), recipients)
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_does_not_text_a_suspended_students_guardian(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_automatic_inactivity_follow_up_sms
+
+        get_or_create_sms_wallet(self.school)
+        send_automatic_inactivity_follow_up_sms(self.school)
+        recipients = [call.args[0] for call in mock_send.call_args_list]
+        self.assertNotIn(normalize_phone_number(self.suspended_profile.guardian_phone), recipients)
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_does_not_resend_within_the_same_inactivity_streak(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_automatic_inactivity_follow_up_sms
+
+        get_or_create_sms_wallet(self.school)
+        self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 1)
+        mock_send.reset_mock()
+        self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 0)
+        mock_send.assert_not_called()
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_sends_again_after_a_fresh_inactivity_streak(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_automatic_inactivity_follow_up_sms
+
+        get_or_create_sms_wallet(self.school)
+        self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 1)
+        mock_send.reset_mock()
+
+        # The student shows up again, then goes quiet for a fresh week.
+        AttendanceRecord.objects.create(
+            student=self.stale_student, class_group=self.classroom,
+            date=self.today - timedelta(days=8), status="present", tenant=self.legacy_tenant,
+        )
+        self.stale_profile.refresh_from_db()
+        self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 1)
+        mock_send.assert_called_once()
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_sends_once_for_a_student_who_has_never_attended(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_automatic_inactivity_follow_up_sms
+
+        AttendanceRecord.objects.filter(student=self.stale_student).delete()
+        get_or_create_sms_wallet(self.school)
+        self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 1)
+        message = mock_send.call_args[0][1]
+        self.assertIn("this term", message)
+        mock_send.reset_mock()
+        self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 0)
+        mock_send.assert_not_called()
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_a_manual_follow_up_sms_also_counts_toward_the_same_streak(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_automatic_inactivity_follow_up_sms
+
+        admin_user = User.objects.create_user(
+            email="autoadmin@school.edu", password="AdminPass123", role="school_admin",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+        get_or_create_sms_wallet(self.school)
+
+        response = client.post(f"/api/app/students/inactive/{self.stale_profile.id}/follow-up-sms/")
+        self.assertEqual(response.status_code, 201, getattr(response, "data", response))
+        mock_send.reset_mock()
+
+        self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 0)
+        mock_send.assert_not_called()
 
 
 class TeacherClassSubjectEligibilityTests(TestCase):

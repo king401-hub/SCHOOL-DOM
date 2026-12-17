@@ -1916,6 +1916,7 @@ function AdminFinanceScreen({
   onAssignCredits,
   onCreditSettings,
   onRunAutoCredits,
+  onIncludeCredit,
   onBankPaymentsIngest,
   onCashPaymentRecord,
   onPaymentReceiptPreview,
@@ -2315,7 +2316,8 @@ function AdminFinanceScreen({
   const visibleClassFees = classFees.slice(0, FINANCE_TABLE_PREVIEW_COUNT);
   const visibleStudentFeeRows = studentFeeRows.slice(0, FINANCE_TABLE_PREVIEW_COUNT);
   const visiblePaymentRows = paymentRows.slice(0, FINANCE_TABLE_PREVIEW_COUNT);
-  const inactiveCreditRows = creditRows.filter((row) => !row.has_login_credit);
+  const inactiveCreditRows = creditRows.filter((row) => !row.has_login_credit && !row.is_excluded_from_auto_deductions);
+  const excludedCreditRows = creditRows.filter((row) => row.is_excluded_from_auto_deductions);
   const normalizedCreditStudentSearch = creditStudentSearch.trim().toLowerCase();
   const filteredInactiveCreditRows = inactiveCreditRows.filter((row) => {
     if (!normalizedCreditStudentSearch) {
@@ -3082,6 +3084,20 @@ function AdminFinanceScreen({
       setFeedback(`${result.assigned || 0} student accounts activated by auto-assignment.`);
     } catch (err) {
       setFormError(err.message || "Unable to run auto-assignment.");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleIncludeExcludedStudent = async (studentId) => {
+    setFeedback("");
+    setFormError("");
+    setBusyAction(`includeCredit:${studentId}`);
+    try {
+      await onIncludeCredit({ student_id: studentId });
+      setFeedback("Student included back for activation token assignment.");
+    } catch (err) {
+      setFormError(err.message || "Unable to include this student.");
     } finally {
       setBusyAction("");
     }
@@ -4128,6 +4144,30 @@ function AdminFinanceScreen({
                     </button>
                   </div>
                 </form>
+                {excludedCreditRows.length > 0 && (
+                  <div className="inactive-students-list" style={{ marginTop: "0.75rem" }}>
+                    <p className="finance-action-note">Excluded from token assignment (inactive 15+ days with no login credit):</p>
+                    {excludedCreditRows.map((row) => (
+                      <div className="inactive-student-row" key={row.student_id}>
+                        <div className="inactive-student-details">
+                          <p>{row.student_name || "Unnamed student"}</p>
+                          <span>
+                            {row.student_identifier ? `${row.student_identifier} - ` : ""}
+                            {row.class_name}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="table-action"
+                          onClick={() => handleIncludeExcludedStudent(row.student_id)}
+                          disabled={!onIncludeCredit || busyAction === `includeCredit:${row.student_id}`}
+                        >
+                          {busyAction === `includeCredit:${row.student_id}` ? <Spinner size={12} /> : "Include back"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <form className="panel-form" onSubmit={handleCreditSettingsSubmit}>
                   <div className="panel-form-grid">
                     <label className="panel-field">Auto assignment<select value={creditSettingsForm.enabled ? "on" : "off"} onChange={(event) => setCreditSettingsForm((current) => ({ ...current, enabled: event.target.value === "on" }))}><option value="off">Off</option><option value="on">On</option></select></label>

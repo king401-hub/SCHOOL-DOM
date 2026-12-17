@@ -8438,6 +8438,15 @@ function AdminShell({ session, currentPath, onNavigate, onSignOut, themePreferen
     [addAdminNotification, loadScreen, session]
   );
 
+  const handleActivationCreditInclude = useCallback(
+    async (payload) => {
+      const result = await requestJson(session, "POST", "/api/finance/admin/activation-credits/include/", payload);
+      await loadScreen("/finance", true);
+      return result;
+    },
+    [loadScreen, session]
+  );
+
   const refreshHr = useCallback(async () => {
     await Promise.all([loadScreen("/hr/activity", true), loadScreen("/non-teaching-staff", true), loadScreen("/dashboard", true)]);
   }, [loadScreen]);
@@ -9651,6 +9660,7 @@ const unreadInboxCount = Number(screenData["/messages"]?.summary?.unread_inbox ?
         onAssignCredits={handleActivationCreditAssign}
         onCreditSettings={handleActivationCreditSettings}
         onRunAutoCredits={handleActivationCreditRunAuto}
+        onIncludeCredit={handleActivationCreditInclude}
         onBankPaymentsIngest={handleBankPaymentsIngest}
         onCashPaymentRecord={handleCashPaymentRecord}
         onPaymentReceiptPreview={handlePaymentReceiptPreview}

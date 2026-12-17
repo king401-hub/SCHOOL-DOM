@@ -4015,6 +4015,39 @@ def assign_monthly_activation_credits(tenant, scope="all", months=1, actor=None,
     return {"assigned": len(students), "skipped": 0, "pool": pool}
 
 
+def include_student_in_activation_credits(tenant, student_id, actor=None):
+    """Manually clear a student's auto-exclusion (see
+    update_student_activation_alerts: a student with no active login
+    credit gets excluded after 15 days inactive, with no other way back in
+    - assign_monthly_activation_credits refuses them one at a time, and
+    eligible_students_for_activation_credits leaves them out of "all"/
+    "paid_50" too, so without this they can never be assigned a token
+    again). Resets inactive_since/inactive_flagged_at along with the
+    exclusion flag, the same reset a successful assignment already does,
+    so the student gets a fresh 15-day window rather than being
+    re-excluded the moment update_student_activation_alerts next runs."""
+    from users.models import StudentProfile
+
+    if not student_id:
+        raise ValueError("Select an excluded student to include back.")
+    try:
+        student = StudentProfile.objects.select_related("user").get(
+            id=student_id,
+            user__tenant=tenant,
+            user__role="student",
+        )
+    except StudentProfile.DoesNotExist:
+        raise ValueError("Selected student was not found for this school.")
+    credit = get_or_create_student_activation_credit(student)
+    if not credit.is_excluded_from_auto_deductions:
+        raise ValueError("Selected student is not excluded from activation credit assignment.")
+    credit.is_excluded_from_auto_deductions = False
+    credit.inactive_since = None
+    credit.inactive_flagged_at = None
+    credit.save(update_fields=["is_excluded_from_auto_deductions", "inactive_since", "inactive_flagged_at", "updated_at"])
+    return credit
+
+
 def update_student_activation_alerts(tenant, credits_by_student_id=None):
     from notifications.models import Notification
     from users.models import StudentProfile
