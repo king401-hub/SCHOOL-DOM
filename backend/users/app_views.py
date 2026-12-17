@@ -6353,6 +6353,73 @@ def inactive_students(request):
     )
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def send_inactive_student_follow_up_sms(request, student_id):
+    """Nudge an inactive student's guardian by SMS straight from the
+    suspend-candidates list (see inactive_students above) - gives an admin
+    a way to follow up before suspending outright, rather than only being
+    able to suspend."""
+    user = request.user
+    if not _can_manage_school_settings(user):
+        return Response(
+            {"success": False, "message": "Only administrators can send this SMS."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    profile = StudentProfile.objects.select_related("user").filter(
+        id=student_id, user__tenant=user.tenant, user__role="student",
+    ).first()
+    if profile is None:
+        return Response({"success": False, "message": "Student not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    from finance.models import SmsMessageLog
+    from finance.services import (
+        InsufficientSmsCreditsError,
+        SmsWalletLockedError,
+        normalize_phone_number,
+        send_wallet_sms,
+        sms_failure_reason,
+    )
+
+    phone = normalize_phone_number(profile.guardian_phone) if profile.guardian_phone else ""
+    if not phone:
+        return Response(
+            {"success": False, "message": "No guardian phone number is on file for this student."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    attendance_tenant = _tenant_for_model(AttendanceRecord, user)
+    last_active = AttendanceRecord.objects.filter(
+        tenant=attendance_tenant, student_id=profile.user_id, status__in=["present", "late"],
+    ).aggregate(last=Max("date"))["last"]
+    since_text = f"since {last_active.strftime('%d %b %Y')}" if last_active else "this term"
+
+    student_name = profile.user.get_full_name() or profile.user.email
+    school_name = getattr(user.tenant, "name", "the school")
+    message = (
+        f"Dear {profile.guardian_name or 'Parent/Guardian'}, {student_name} has not been seen at "
+        f"{school_name} {since_text}. Please contact the school if there's anything we should know."
+    )
+
+    try:
+        log = send_wallet_sms(
+            user.tenant, phone, message, category=SmsMessageLog.PARENT_ALERT, actor=user,
+            narration="Inactive student follow-up",
+        )
+    except (InsufficientSmsCreditsError, SmsWalletLockedError) as exc:
+        return Response({"success": False, "message": str(exc)}, status=status.HTTP_402_PAYMENT_REQUIRED)
+
+    if log.delivery_status not in (SmsMessageLog.SENT, SmsMessageLog.DELIVERED):
+        return Response(
+            {"success": False, "message": sms_failure_reason(log)}, status=status.HTTP_502_BAD_GATEWAY,
+        )
+    return Response(
+        {"success": True, "message": f"Follow-up SMS sent to {profile.guardian_name or 'guardian'}."},
+        status=status.HTTP_201_CREATED,
+    )
+
+
 def _reconcile_stuck_child_monitor_payments(parents):
     """
     Self-heal Child Monitor subscriptions that were paid for but never activated

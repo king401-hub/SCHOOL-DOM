@@ -44,6 +44,11 @@ urlpatterns = [
     path("academic/notes/<int:note_id>/", app_views.teacher_note_detail, name="app_teacher_note_detail"),
     path("students/", app_views.students_snapshot, name="app_students_snapshot"),
     path("students/inactive/", app_views.inactive_students, name="app_students_inactive"),
+    path(
+        "students/inactive/<uuid:student_id>/follow-up-sms/",
+        app_views.send_inactive_student_follow_up_sms,
+        name="app_inactive_student_follow_up_sms",
+    ),
     path("students/activity-titles/", app_views.student_activity_titles, name="app_student_activity_titles"),
     path("students/activity-titles/<uuid:title_id>/", app_views.student_activity_title_detail, name="app_student_activity_title_detail"),
     path("students/create/", app_views.create_student, name="app_create_student"),

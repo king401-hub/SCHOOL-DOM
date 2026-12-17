@@ -2716,6 +2716,8 @@ export function InactiveStudentsPanel({ session, variant = "panel" }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [smsBusyId, setSmsBusyId] = useState("");
+  const [smsFeedback, setSmsFeedback] = useState("");
   const [expanded, setExpanded] = useState(variant === "panel");
   const [dismissed, setDismissed] = useState(false);
 
@@ -2753,6 +2755,19 @@ export function InactiveStudentsPanel({ session, variant = "panel" }) {
     }
   };
 
+  const handleFollowUpSms = async (student) => {
+    setSmsBusyId(student.id);
+    setSmsFeedback("");
+    try {
+      const result = await requestJson(session, "POST", `/api/app/students/inactive/${student.id}/follow-up-sms/`);
+      setSmsFeedback(result?.message || `Follow-up SMS sent to ${student.name}.`);
+    } catch (err) {
+      setSmsFeedback(err.message || "Could not send the follow-up SMS.");
+    } finally {
+      setSmsBusyId("");
+    }
+  };
+
   if (variant === "suggestion") {
     if (loading || error || dismissed || students.length === 0) return null;
     return (
@@ -2774,8 +2789,16 @@ export function InactiveStudentsPanel({ session, variant = "panel" }) {
         </div>
         {expanded ? (
           <div className="inactive-students-suggestion-list">
+            {smsFeedback ? <p className="field-note">{smsFeedback}</p> : null}
             {students.map((student) => (
-              <InactiveStudentRow key={student.id} student={student} busy={busyId === student.id} onSuspend={handleSuspend} />
+              <InactiveStudentRow
+                key={student.id}
+                student={student}
+                busy={busyId === student.id}
+                onSuspend={handleSuspend}
+                smsBusy={smsBusyId === student.id}
+                onFollowUpSms={handleFollowUpSms}
+              />
             ))}
           </div>
         ) : null}
@@ -2795,6 +2818,7 @@ export function InactiveStudentsPanel({ session, variant = "panel" }) {
         </div>
       </div>
       {error ? <p className="form-feedback error">{error}</p> : null}
+      {smsFeedback ? <p className="field-note">{smsFeedback}</p> : null}
       {loading ? (
         <p className="field-note">Loading…</p>
       ) : students.length === 0 ? (
@@ -2802,7 +2826,14 @@ export function InactiveStudentsPanel({ session, variant = "panel" }) {
       ) : (
         <div className="inactive-students-list">
           {students.map((student) => (
-            <InactiveStudentRow key={student.id} student={student} busy={busyId === student.id} onSuspend={handleSuspend} />
+            <InactiveStudentRow
+              key={student.id}
+              student={student}
+              busy={busyId === student.id}
+              onSuspend={handleSuspend}
+              smsBusy={smsBusyId === student.id}
+              onFollowUpSms={handleFollowUpSms}
+            />
           ))}
         </div>
       )}
@@ -2810,7 +2841,7 @@ export function InactiveStudentsPanel({ session, variant = "panel" }) {
   );
 }
 
-function InactiveStudentRow({ student, busy, onSuspend }) {
+function InactiveStudentRow({ student, busy, onSuspend, smsBusy, onFollowUpSms }) {
   return (
     <div className="inactive-student-row">
       <div className="inactive-student-details">
@@ -2824,9 +2855,14 @@ function InactiveStudentRow({ student, busy, onSuspend }) {
             : "Never recorded present"}
         </span>
       </div>
-      <button type="button" className="table-action danger" onClick={() => onSuspend(student)} disabled={busy}>
-        {busy ? <Spinner size={12} /> : "Suspend"}
-      </button>
+      <div className="table-actions-inline">
+        <button type="button" className="table-action" onClick={() => onFollowUpSms(student)} disabled={smsBusy}>
+          {smsBusy ? <Spinner size={12} /> : "Follow up (SMS)"}
+        </button>
+        <button type="button" className="table-action danger" onClick={() => onSuspend(student)} disabled={busy}>
+          {busy ? <Spinner size={12} /> : "Suspend"}
+        </button>
+      </div>
     </div>
   );
 }

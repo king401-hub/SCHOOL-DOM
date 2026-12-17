@@ -40,6 +40,7 @@ from finance.services import (
     get_or_create_activation_credit_pool,
     get_or_create_sms_wallet,
     get_or_create_student_activation_credit,
+    normalize_phone_number,
 )
 from hr.models import StaffProfile
 from notifications.models import Announcement, InAppMessage, MessageGroup, Notification
@@ -5656,6 +5657,52 @@ class InactiveStudentsAPITests(TestCase):
         self.assertEqual(response.status_code, 200, getattr(response, "data", response))
         self.stale_student.refresh_from_db()
         self.assertFalse(self.stale_student.is_active)
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_admin_can_send_a_follow_up_sms_to_an_inactive_students_guardian(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        wallet = get_or_create_sms_wallet(self.school)
+        starting_balance = wallet.balance
+
+        response = self.client.post(f"/api/app/students/inactive/{self.stale_profile.id}/follow-up-sms/")
+        self.assertEqual(response.status_code, 201, getattr(response, "data", response))
+        mock_send.assert_called_once()
+        self.assertEqual(mock_send.call_args[0][0], normalize_phone_number(self.stale_profile.guardian_phone))
+        self.assertIn(self.stale_student.get_full_name(), mock_send.call_args[0][1])
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.balance, starting_balance - 1)
+        log = SmsMessageLog.objects.get(category=SmsMessageLog.PARENT_ALERT)
+        self.assertEqual(log.delivery_status, SmsMessageLog.SENT)
+        self.assertEqual(log.created_by, self.admin_user)
+
+    def test_follow_up_sms_fails_without_a_guardian_phone_on_file(self):
+        self.stale_profile.guardian_phone = ""
+        self.stale_profile.save(update_fields=["guardian_phone"])
+        response = self.client.post(f"/api/app/students/inactive/{self.stale_profile.id}/follow-up-sms/")
+        self.assertEqual(response.status_code, 400)
+
+    def test_follow_up_sms_for_a_student_in_another_school_is_not_found(self):
+        other_school = SchoolTenant.objects.create(name="Other School", schema_name="other_inactive_school")
+        other_user = User.objects.create_user(
+            email="other@inactivestudents.edu", password="StudentPass123", role="student",
+            tenant=other_school, is_active=True, is_verified=True,
+        )
+        other_profile = StudentProfile.objects.create(
+            user=other_user, student_id="STU-OTHER-1", admission_number="ADM-STU-OTHER-1",
+            admission_date=self.long_admitted, guardian_name="Guardian", guardian_phone="+15550009999",
+            guardian_relation="Parent",
+        )
+        response = self.client.post(f"/api/app/students/inactive/{other_profile.id}/follow-up-sms/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_a_teacher_cannot_send_a_follow_up_sms(self):
+        teacher = User.objects.create_user(
+            email="teacher2@inactivestudents.edu", password="TeacherPass123", role="teacher",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        self.client.force_authenticate(user=teacher)
+        response = self.client.post(f"/api/app/students/inactive/{self.stale_profile.id}/follow-up-sms/")
+        self.assertEqual(response.status_code, 403)
 
 
 class TeacherClassSubjectEligibilityTests(TestCase):
