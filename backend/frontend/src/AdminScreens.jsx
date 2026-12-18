@@ -6913,7 +6913,12 @@ function AdminResultsScreen({
                   <td>{batch.class_name}</td>
                   <td>{batch.teacher || "-"}</td>
                   <td>{batch.score_count}</td>
-                  <td>{batch.status}</td>
+                  <td>
+                    <span className={`finance-status status-${batch.status}`}>
+                      {batch.status === "published" ? <CheckCircle2 size={13} style={{ marginRight: "0.25rem", verticalAlign: "-2px" }} /> : null}
+                      {batch.status}
+                    </span>
+                  </td>
                   <td>
                     <button type="button" className="table-action" onClick={() => handleViewBatch(batch)} disabled={Boolean(reviewBusy) || Boolean(viewBusy) || Boolean(deleteBusyId)}>
                       {viewBusy === batch.id ? <><Spinner size={12} /> Loading...</> : "View"}

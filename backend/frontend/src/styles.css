@@ -22598,9 +22598,15 @@ body[data-theme="dark"] .activation-credit-summary span {
   background: #ffedd5;
 }
 
-.finance-status.status-approved {
+.finance-status.status-approved,
+.finance-status.status-published {
   color: #166534;
   background: #dcfce7;
+}
+
+.finance-status.status-draft {
+  color: #374151;
+  background: #e5e7eb;
 }
 
 .finance-status.status-rejected,
