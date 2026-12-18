@@ -1908,7 +1908,7 @@ def _subjects_taught_for_teacher(user, limit=12):
         .distinct()
     )
     names.update(name for name in subject_names[:limit] if str(name or "").strip())
-    return list(names)[:limit]
+    return list(names)
 
 
 def _validate_teacher_password(teacher_password, confirm_teacher_password):
