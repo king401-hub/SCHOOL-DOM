@@ -2,6 +2,7 @@
 // register fills itself in. Every tap saves straight away, marked students can be
 // re-opened from the register to correct them, and ID-card scanning sits below.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   CalendarCheck,
   Check,
@@ -45,56 +46,59 @@ const localISODate = (date = new Date()) => {
 };
 
 function ScannerAppCard() {
+  const { t } = useTranslation();
   return (
     <a className="ts-scanner-app" href="/app/download/apk/">
       <span className="ts-scanner-app__icon" aria-hidden="true"><Smartphone size={20} /></span>
       <span className="ts-scanner-app__text">
-        <strong>Prefer your phone?</strong>
-        <small>Get the SchoolDom Scanner app to scan ID cards at the gate or in class.</small>
+        <strong>{t("Prefer your phone?")}</strong>
+        <small>{t("Get the SchoolDom Scanner app to scan ID cards at the gate or in class.")}</small>
       </span>
-      <span className="ts-scanner-app__cta"><Download size={15} aria-hidden="true" /> Android app</span>
+      <span className="ts-scanner-app__cta"><Download size={15} aria-hidden="true" /> {t("Android app")}</span>
     </a>
   );
 }
 
 /** ID-card scanner wrapped as a section of the page. */
 function ScanSection({ session }) {
+  const { t } = useTranslation();
   return (
     <SectionCard
       className="ts-scan"
       icon={ScanLine}
-      title="Scan ID cards"
-      subtitle="Point a camera at the QR code on a student's ID card to clock them in or out."
+      title={t("Scan ID cards")}
+      subtitle={t("Point a camera at the QR code on a student's ID card to clock them in or out.")}
     >
-      <IdCardAttendanceScanner session={session} title="Scanner" subtitle="" />
+      <IdCardAttendanceScanner session={session} title={t("Scanner")} subtitle="" />
     </SectionCard>
   );
 }
 
 export function TeacherAttendanceInfo({ session }) {
+  const { t } = useTranslation();
   return (
     <div className="ts-att">
       <PageHeader
-        eyebrow="Classroom"
-        title="Attendance"
-        subtitle="Here's how student attendance works at your school."
+        eyebrow={t("Classroom")}
+        title={t("Attendance")}
+        subtitle={t("Here's how student attendance works at your school.")}
         icon={CalendarCheck}
         tone="emerald"
       />
-      <SectionCard title="Two easy ways to record attendance" subtitle="Students and teachers can both do it">
+      <SectionCard title={t("Two easy ways to record attendance")} subtitle={t("Students and teachers can both do it")}>
         <ol className="ts-steps">
           <li>
             <span className="ts-steps__n">1</span>
             <div>
-              <strong>Students scan in themselves</strong>
-              <p>Students mark attendance from their own Attendance page using the student QR scanner.</p>
+              <strong>{t("Students scan in themselves")}</strong>
+              <p>{t("Students mark attendance from their own Attendance page using the student QR scanner.")}</p>
             </div>
           </li>
           <li>
             <span className="ts-steps__n">2</span>
             <div>
-              <strong>You scan their ID card</strong>
-              <p>Scan the QR code on the back of a student's SchoolDom ID card to confirm who they are and mark them present.</p>
+              <strong>{t("You scan their ID card")}</strong>
+              <p>{t("Scan the QR code on the back of a student's SchoolDom ID card to confirm who they are and mark them present.")}</p>
             </div>
           </li>
         </ol>
@@ -106,6 +110,7 @@ export function TeacherAttendanceInfo({ session }) {
 }
 
 export default function TeacherAttendance({ session, classOptions = [] }) {
+  const { t } = useTranslation();
   const [classId, setClassId] = useState("");
   const [students, setStudents] = useState([]);
   const [history, setHistory] = useState([]);
@@ -154,11 +159,11 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
       setFocusId("");
       setSkipped([]);
     } catch (loadError) {
-      setError(loadError.message || "We couldn't load this class. Please try again.");
+      setError(loadError.message || t("We couldn't load this class. Please try again."));
     } finally {
       setLoading(false);
     }
-  }, [classId, date, session]);
+  }, [classId, date, session, t]);
 
   useEffect(() => {
     if (session) load();
@@ -214,15 +219,15 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
       const student = active;
       try {
         await save(student, status);
-        flash(`${student.name} · ${STATUS_BY_KEY[status].label}`);
+        flash(t("{{name}} · {{status}}", { name: student.name, status: t(STATUS_BY_KEY[status].label) }));
         setFocusId("");
       } catch (markError) {
-        setError(markError.message || "That didn't save. Please try again.");
+        setError(markError.message || t("That didn't save. Please try again."));
       } finally {
         setSaving("");
       }
     },
-    [active, bulk.state, save, saving]
+    [active, bulk.state, save, saving, t]
   );
 
   const skip = () => {
@@ -242,10 +247,10 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
         await save(targets[index], "present");
         setBulk({ state: "running", done: index + 1, total: targets.length });
       }
-      flash(`${pluralize(targets.length, "student")} marked present`);
+      flash(t("{{count}} marked present", { count: pluralize(targets.length, "student") }));
       setFocusId("");
     } catch (bulkError) {
-      setError(bulkError.message || "We couldn't finish. The students already saved are kept.");
+      setError(bulkError.message || t("We couldn't finish. The students already saved are kept."));
     } finally {
       setBulk({ state: "idle", done: 0, total: 0 });
     }
@@ -292,9 +297,9 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
 
   const header = (
     <PageHeader
-      eyebrow="Classroom"
-      title="Attendance"
-      subtitle="Pick a class and tap a status for each student. Every tap saves instantly."
+      eyebrow={t("Classroom")}
+      title={t("Attendance")}
+      subtitle={t("Pick a class and tap a status for each student. Every tap saves instantly.")}
       icon={CalendarCheck}
       tone="emerald"
     />
@@ -307,8 +312,8 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
         <SectionCard>
           <EmptyState
             art="clipboard"
-            title="You haven't been given a class yet"
-            message="Once your school admin assigns you to a class, its register will appear here, ready to tap through."
+            title={t("You haven't been given a class yet")}
+            message={t("Once your school admin assigns you to a class, its register will appear here, ready to tap through.")}
           />
         </SectionCard>
         <ScanSection session={session} />
@@ -324,7 +329,7 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
       <SectionCard className="ts-att-controls">
         <div className="ts-att-controls__row">
           <div className="ts-att-controls__pick">
-            <p className="ts-mini-label" id="att-class-label">Class</p>
+            <p className="ts-mini-label" id="att-class-label">{t("Class")}</p>
             <div className="ts-classes" role="group" aria-labelledby="att-class-label">
               {classOptions.map((item) => {
                 const label = item.label || item.name;
@@ -345,21 +350,21 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
               })}
             </div>
             <label className="ts-att-date">
-              <span className="ts-mini-label">Date</span>
+              <span className="ts-mini-label">{t("Date")}</span>
               <span className="ts-att-date__field">
                 <input type="date" value={date} max={localISODate()} onChange={(event) => event.target.value && setDate(event.target.value)} />
-                {!isToday ? <button type="button" className="ts-link" onClick={() => setDate(localISODate())}>Back to today</button> : null}
+                {!isToday ? <button type="button" className="ts-link" onClick={() => setDate(localISODate())}>{t("Back to today")}</button> : null}
               </span>
             </label>
           </div>
 
           <div className="ts-att-progress" aria-live="polite">
-            <ProgressRing value={percent} size={92} stroke={9} label={`${markedCount}/${students.length}`} sublabel="marked" tone={complete ? "emerald" : "indigo"} />
+            <ProgressRing value={percent} size={92} stroke={9} label={`${markedCount}/${students.length}`} sublabel={t("marked")} tone={complete ? "emerald" : "indigo"} />
             <div className="ts-att-counts">
               {STATUSES.map((status) => (
                 <span key={status.key} className="ts-att-count" data-tone={status.tone}>
                   <i aria-hidden="true" />
-                  <b>{counts[status.key]}</b> {status.label}
+                  <b>{counts[status.key]}</b> {t(status.label)}
                 </span>
               ))}
             </div>
@@ -378,8 +383,8 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
         <SectionCard>
           <EmptyState
             art="clipboard"
-            title="No students in this class yet"
-            message={`${className || "This class"} doesn't have any students on its roll. Once they're added, they'll appear here.`}
+            title={t("No students in this class yet")}
+            message={t("{{class}} doesn't have any students on its roll. Once they're added, they'll appear here.", { class: className || t("This class") })}
           />
         </SectionCard>
       ) : (
@@ -389,12 +394,12 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
               <div className="ts-stage__done">
                 <EmptyState
                   art="check"
-                  title="Register complete"
-                  message={`Everyone in ${className || "this class"} is marked for ${isToday ? "today" : dateLabel}. Tap a student in the register to correct a mark.`}
+                  title={t("Register complete")}
+                  message={t("Everyone in {{class}} is marked for {{when}}. Tap a student in the register to correct a mark.", { class: className || t("this class"), when: isToday ? t("Today").toLowerCase() : dateLabel })}
                 />
                 <div className="ts-stage__summary">
                   {STATUSES.map((status) => (
-                    <span key={status.key} data-tone={status.tone}><b>{counts[status.key]}</b>{status.label}</span>
+                    <span key={status.key} data-tone={status.tone}><b>{counts[status.key]}</b>{t(status.label)}</span>
                   ))}
                 </div>
               </div>
@@ -402,24 +407,24 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
               <>
                 <div className="ts-stage__top">
                   <span className="ts-stage__count">
-                    {focused && activeStatus ? "Correcting a mark" : `Student ${markedCount + 1} of ${students.length}`}
+                    {focused && activeStatus ? t("Correcting a mark") : t("Student {{n}} of {{total}}", { n: markedCount + 1, total: students.length })}
                   </span>
                   {focused ? (
-                    <button type="button" className="ts-link" onClick={() => setFocusId("")}>Back to the queue</button>
+                    <button type="button" className="ts-link" onClick={() => setFocusId("")}>{t("Back to the queue")}</button>
                   ) : pending.length > 1 ? (
-                    <button type="button" className="ts-link" onClick={skip}><SkipForward size={14} aria-hidden="true" /> Skip for now</button>
+                    <button type="button" className="ts-link" onClick={skip}><SkipForward size={14} aria-hidden="true" /> {t("Skip for now")}</button>
                   ) : null}
                 </div>
 
                 <div className="ts-stage__who" key={active.student_id} data-tone={toneIndex(active.name)}>
                   <Avatar name={active.name || "Student"} src={active.profile_picture || active.photo || ""} size={104} />
-                  <h2>{active.name || "Student"}</h2>
+                  <h2>{active.name || t("Student")}</h2>
                   <p>
                     {active.student_id ? <span className="ts-stage__id">{active.student_id}</span> : null}
                     {active.class_name || className ? <span>{active.class_name || className}</span> : null}
                   </p>
                   {activeStatus ? (
-                    <span className={`ts-stage__current status-${activeStatus}`}>Marked {STATUS_BY_KEY[activeStatus]?.label.toLowerCase() || activeStatus}</span>
+                    <span className={`ts-stage__current status-${activeStatus}`}>{t("Marked {{status}}", { status: t(STATUS_BY_KEY[activeStatus]?.label || activeStatus).toLowerCase() })}</span>
                   ) : null}
                 </div>
 
@@ -438,7 +443,7 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
                         <span className="ts-mark__icon" aria-hidden="true">
                           {saving === status.key ? <Spinner size={16} /> : <Icon size={20} strokeWidth={2.2} />}
                         </span>
-                        <span className="ts-mark__label">{status.label}</span>
+                        <span className="ts-mark__label">{t(status.label)}</span>
                         <kbd className="ts-kbd">{status.hotkey}</kbd>
                       </button>
                     );
@@ -446,9 +451,9 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
                 </div>
 
                 <p className="ts-stage__hint">
-                  Tap a status
-                  <span className="ts-stage__keys"> or press <kbd className="ts-kbd">P</kbd> <kbd className="ts-kbd">L</kbd> <kbd className="ts-kbd">E</kbd> <kbd className="ts-kbd">A</kbd></span>
-                  . Marked students leave the queue.
+                  {t("Tap a status")}
+                  <span className="ts-stage__keys"> {t("or press")} <kbd className="ts-kbd">P</kbd> <kbd className="ts-kbd">L</kbd> <kbd className="ts-kbd">E</kbd> <kbd className="ts-kbd">A</kbd></span>
+                  {t(". Marked students leave the queue.")}
                 </p>
               </>
             ) : null}
@@ -464,11 +469,11 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
                   disabled={bulk.state === "running"}
                 >
                   {bulk.state === "running" ? (
-                    <><Spinner size={13} /> Saving {bulk.done}/{bulk.total}…</>
+                    <><Spinner size={13} /> {t("Saving {{done}}/{{total}}…", { done: bulk.done, total: bulk.total })}</>
                   ) : bulk.state === "confirm" ? (
-                    <>Tap again to mark {pluralize(queue.length, "student")} present</>
+                    <>{t("Tap again to mark {{count}} present", { count: pluralize(queue.length, "student") })}</>
                   ) : (
-                    <><Users size={15} aria-hidden="true" /> Mark everyone left as present</>
+                    <><Users size={15} aria-hidden="true" /> {t("Mark everyone left as present")}</>
                   )}
                 </button>
               </div>
@@ -477,7 +482,7 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
 
           <SectionCard
             className="ts-register"
-            title="Register"
+            title={t("Register")}
             subtitle={`${className}${className ? " · " : ""}${dateLabel}`}
             action={<span className="pill">{pluralize(students.length, "student")}</span>}
           >
@@ -487,19 +492,19 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
                 <input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Find a student"
-                  aria-label="Find a student in this class"
+                  placeholder={t("Find a student")}
+                  aria-label={t("Find a student in this class")}
                 />
               </label>
               <div className="segmented-control" role="group" aria-label="Filter the register">
-                {[["all", "All"], ["todo", `To mark · ${pending.length}`], ["marked", `Marked · ${markedCount}`]].map(([key, label]) => (
+                {[["all", t("All")], ["todo", `${t("To mark")} · ${pending.length}`], ["marked", `${t("Marked")} · ${markedCount}`]].map(([key, label]) => (
                   <button key={key} type="button" className={filter === key ? "active" : ""} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>
                 ))}
               </div>
             </div>
 
             {rows.length === 0 ? (
-              <p className="panel-empty">{search ? "No student matches that search." : filter === "todo" ? "Nobody left to mark." : "Nobody's been marked yet."}</p>
+              <p className="panel-empty">{search ? t("No student matches that search.") : filter === "todo" ? t("Nobody left to mark.") : t("Nobody's been marked yet.")}</p>
             ) : (
               <ul className="ts-roll">
                 {rows.map((student) => {
@@ -524,13 +529,13 @@ export default function TeacherAttendance({ session, classOptions = [] }) {
                           className="ts-roll__avatar"
                         />
                         <span className="ts-roll__name">
-                          <strong>{student.name || "Student"}</strong>
+                          <strong>{student.name || t("Student")}</strong>
                           <small>{student.student_id}</small>
                         </span>
                         {status ? (
-                          <span className={`ts-roll__status status-${status}`}>{STATUS_BY_KEY[status]?.label || status}</span>
+                          <span className={`ts-roll__status status-${status}`}>{t(STATUS_BY_KEY[status]?.label || status)}</span>
                         ) : (
-                          <span className="ts-roll__status is-todo">To mark</span>
+                          <span className="ts-roll__status is-todo">{t("To mark")}</span>
                         )}
                       </button>
                     </li>
