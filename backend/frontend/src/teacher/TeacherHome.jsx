@@ -20,6 +20,8 @@ import {
   Sparkles,
   Trophy,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import i18n from "../i18n";
 import { CurrentTermBadge, TermCountdownWidget, requestJson } from "../AppShared";
 import {
   Avatar,
@@ -135,7 +137,7 @@ function dayParts(value) {
   return {
     day: date.getDate(),
     month: date.toLocaleDateString(undefined, { month: "short" }),
-    relative: days === 0 ? "Today" : days === 1 ? "Tomorrow" : days > 1 && days < 31 ? `In ${days} days` : days < 0 ? "Started" : date.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+    relative: days === 0 ? i18n.t("Today") : days === 1 ? i18n.t("Tomorrow") : days > 1 && days < 31 ? i18n.t("In {{days}} days", { days }) : days < 0 ? i18n.t("Started") : date.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
   };
 }
 
@@ -156,7 +158,7 @@ function focusSentence({ pending, upcoming, unread, lessonsToday, loadingSchedul
   if (pending > 0) parts.push(`${pluralize(pending, "written answer")} to mark`);
   if (upcoming > 0) parts.push(`${pluralize(upcoming, "exam")} coming up`);
   if (unread > 0) parts.push(`${pluralize(unread, "unread message")}`);
-  if (!parts.length) return "You're all caught up. A good moment to plan ahead.";
+  if (!parts.length) return i18n.t("You're all caught up. A good moment to plan ahead.");
   const last = parts.pop();
   return parts.length ? `${parts.join(", ")} and ${last}.` : `${last[0].toUpperCase()}${last.slice(1)}.`;
 }
@@ -182,14 +184,15 @@ function StatTile({ index, tone, icon: Icon, label, value, foot, onClick, attent
 }
 
 function TodayCard({ schedule, onOpenTimetable }) {
+  const { t } = useTranslation();
   const { loading, lessons, hasTimetable, error } = schedule;
   return (
     <SectionCard
       className="ts-today"
       icon={CalendarClock}
-      title="Today's classes"
+      title={t("Today's classes")}
       subtitle={formatLongDate()}
-      action={<button type="button" className="ts-link" onClick={onOpenTimetable}>Full timetable <ArrowRight size={14} aria-hidden="true" /></button>}
+      action={<button type="button" className="ts-link" onClick={onOpenTimetable}>{t("Full timetable")} <ArrowRight size={14} aria-hidden="true" /></button>}
     >
       {loading ? (
         <div className="ts-today__skeleton" aria-hidden="true">
@@ -201,16 +204,16 @@ function TodayCard({ schedule, onOpenTimetable }) {
           ))}
         </div>
       ) : error && !hasTimetable ? (
-        <EmptyState compact art="calendar" title="Couldn't load your timetable" message="Check your connection and reopen this page." />
+        <EmptyState compact art="calendar" title={t("Couldn't load your timetable")} message={t("Check your connection and reopen this page.")} />
       ) : !hasTimetable ? (
         <EmptyState
           compact
           art="calendar"
-          title="No timetable yet"
-          message="Once your school assigns you to periods, today's classes will line up here."
+          title={t("No timetable yet")}
+          message={t("Once your school assigns you to periods, today's classes will line up here.")}
         />
       ) : lessons.length === 0 ? (
-        <EmptyState compact art="check" title="No classes today" message="Nothing on your timetable for today. Use the time to plan or catch up on marking." />
+        <EmptyState compact art="check" title={t("No classes today")} message={t("Nothing on your timetable for today. Use the time to plan or catch up on marking.")} />
       ) : (
         <ol className="ts-timeline">
           {lessons.map((lesson) => (
@@ -222,15 +225,15 @@ function TodayCard({ schedule, onOpenTimetable }) {
               <div className="ts-lesson__card">
                 <span className="ts-lesson__bar" aria-hidden="true" />
                 <div className="ts-lesson__body">
-                  <strong>{lesson.display_label || lesson.subject_name || "Lesson"}</strong>
+                  <strong>{lesson.display_label || lesson.subject_name || t("Lesson")}</strong>
                   <span>{[lesson.class_name, lesson.room].filter(Boolean).join(" · ") || "—"}</span>
                 </div>
                 {lesson.status === "now" ? (
-                  <span className="ts-lesson__pill is-now"><i aria-hidden="true" /> Now</span>
+                  <span className="ts-lesson__pill is-now"><i aria-hidden="true" /> {t("Now")}</span>
                 ) : lesson.status === "done" ? (
-                  <span className="ts-lesson__pill is-done"><Check size={13} aria-hidden="true" /> Done</span>
+                  <span className="ts-lesson__pill is-done"><Check size={13} aria-hidden="true" /> {t("Done")}</span>
                 ) : (
-                  <span className="ts-lesson__pill">Up next</span>
+                  <span className="ts-lesson__pill">{t("Up next")}</span>
                 )}
                 {lesson.status === "now" ? (
                   <span className="ts-lesson__progress" aria-hidden="true"><i style={{ width: `${lesson.progress}%` }} /></span>
@@ -245,15 +248,16 @@ function TodayCard({ schedule, onOpenTimetable }) {
 }
 
 function UpcomingExams({ exams, onOpen }) {
+  const { t } = useTranslation();
   return (
     <SectionCard
       icon={FileCheck}
-      title="Coming up"
-      subtitle="Exams and assessments you've scheduled"
-      action={<button type="button" className="ts-link" onClick={onOpen}>All exams <ArrowRight size={14} aria-hidden="true" /></button>}
+      title={t("Coming up")}
+      subtitle={t("Exams and assessments you've scheduled")}
+      action={<button type="button" className="ts-link" onClick={onOpen}>{t("All exams")} <ArrowRight size={14} aria-hidden="true" /></button>}
     >
       {exams.length === 0 ? (
-        <EmptyState compact art="clipboard" title="Nothing scheduled" message="Build an exam and set its date. It will show up here." />
+        <EmptyState compact art="clipboard" title={t("Nothing scheduled")} message={t("Build an exam and set its date. It will show up here.")} />
       ) : (
         <ul className="ts-exams">
           {exams.slice(0, 5).map((exam) => {
@@ -265,8 +269,8 @@ function UpcomingExams({ exams, onOpen }) {
                   <small>{when?.month ?? ""}</small>
                 </span>
                 <span className="ts-exam__body">
-                  <strong>{exam.title || "Untitled exam"}</strong>
-                  <span>{exam.class_name || "All classes"}</span>
+                  <strong>{exam.title || t("Untitled exam")}</strong>
+                  <span>{exam.class_name || t("All classes")}</span>
                 </span>
                 {when ? <span className="ts-exam__when">{when.relative}</span> : null}
               </li>
@@ -286,10 +290,13 @@ const QUICK_ACTIONS = [
   { key: "plan", icon: BookOpen, title: "Plan a lesson", text: "Scheme of work and notes", tone: "sky", tab: () => "planning" },
   { key: "message", icon: MessageCircle, title: "Message a class", text: "Reach students in one go", tone: "rose", tab: () => "class-messages" },
 ];
+// QUICK_ACTIONS' title/text are translated at render time (see the map
+// below) rather than here, since this array is module-level and built once.
 
 /* ------------------------------------------------------------------ page */
 
 export default function TeacherHome({ session, data = {}, isRefreshing, onTabChange, onEditProfile, nonK12 = false }) {
+  const { t } = useTranslation();
   const metrics = data.metrics || {};
   const profile = data.profile || data.teacher || data.user || {};
   const name = profile.name || profile.full_name || session?.user?.full_name || profile.email || "Teacher";
@@ -317,8 +324,8 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
   const showAdvances = Number(profile.advances_received || 0) > 0 || Number(metrics.pending_advances || 0) > 0;
 
   const primaryCta = pending > 0
-    ? { label: `Mark ${pluralize(pending, "answer")}`, icon: FileSignature, tab: "theory-grading" }
-    : { label: "Build an exam", icon: FilePlus2, tab: "exam-builder" };
+    ? { label: t("Mark {{count}}", { count: pluralize(pending, "answer") }), icon: FileSignature, tab: "theory-grading" }
+    : { label: t("Build an exam"), icon: FilePlus2, tab: "exam-builder" };
   const PrimaryIcon = primaryCta.icon;
 
   return (
@@ -340,13 +347,13 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
           {schedule.current ? (
             <p className="ts-hero__now">
               <i aria-hidden="true" />
-              In session: <strong>{schedule.current.display_label || schedule.current.subject_name}</strong>
+              {t("In session:")} <strong>{schedule.current.display_label || schedule.current.subject_name}</strong>
               {schedule.current.class_name ? ` with ${schedule.current.class_name}` : ""} until {clock(schedule.current.end_time)}
             </p>
           ) : schedule.next ? (
             <p className="ts-hero__now is-next">
               <Hourglass size={14} aria-hidden="true" />
-              Next: <strong>{schedule.next.display_label || schedule.next.subject_name}</strong>
+              {t("Next:")} <strong>{schedule.next.display_label || schedule.next.subject_name}</strong>
               {schedule.next.class_name ? ` with ${schedule.next.class_name}` : ""} at {clock(schedule.next.start_time)}
             </p>
           ) : null}
@@ -357,29 +364,29 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
             </button>
             <button type="button" className="ts-btn ts-btn--ghost" onClick={() => onTabChange?.(nonK12 ? "attendance-info" : "attendance")}>
               <CalendarCheck size={17} aria-hidden="true" />
-              Take attendance
+              {t("Take attendance")}
             </button>
           </div>
         </div>
-        <button type="button" className="ts-hero__me" onClick={onEditProfile} aria-label="Edit my profile">
+        <button type="button" className="ts-hero__me" onClick={onEditProfile} aria-label={t("Edit my profile")}>
           <Avatar name={name} src={profile.profile_picture} size={92} />
           <span className="ts-hero__edit" aria-hidden="true"><Pencil size={13} strokeWidth={2.4} /></span>
-          <strong>{clean(profile.specialization) || "Teacher"}</strong>
-          <small>{subjects.length ? pluralize(subjects.length, "subject") : "Edit profile"}</small>
+          <strong>{clean(profile.specialization) || t("Teacher")}</strong>
+          <small>{subjects.length ? pluralize(subjects.length, "subject") : t("Edit profile")}</small>
         </button>
       </header>
 
       <TermCountdownWidget session={session} />
 
       <div className="ts-stat-grid">
-        <StatTile index={1} tone="indigo" icon={ClipboardList} label="Assessments" value={metrics.total_assessments ?? 0}
+        <StatTile index={1} tone="indigo" icon={ClipboardList} label={t("Assessments")} value={metrics.total_assessments ?? 0}
           foot={`${metrics.published_assessments ?? 0} published`} onClick={() => onTabChange?.("past-exams")} />
-        <StatTile index={2} tone="sky" icon={CalendarClock} label="Coming up" value={upcoming}
-          foot={nextExam ? `Next: ${nextExam.title || "exam"}${nextExamWhen ? ` · ${nextExamWhen.relative.toLowerCase()}` : ""}` : "Nothing scheduled"}
+        <StatTile index={2} tone="sky" icon={CalendarClock} label={t("Coming up")} value={upcoming}
+          foot={nextExam ? `Next: ${nextExam.title || "exam"}${nextExamWhen ? ` · ${nextExamWhen.relative.toLowerCase()}` : ""}` : t("Nothing scheduled")}
           onClick={() => onTabChange?.("past-exams")} />
-        <StatTile index={3} tone="amber" icon={FileSignature} label="To mark" value={pending} attention={pending > 0}
-          foot={pending > 0 ? "Written answers waiting" : "All marked"} onClick={() => onTabChange?.("theory-grading")} />
-        <StatTile index={4} tone="emerald" icon={Trophy} label="CBT results" value={metrics.submitted_results ?? cbtResults.length}
+        <StatTile index={3} tone="amber" icon={FileSignature} label={t("To mark")} value={pending} attention={pending > 0}
+          foot={pending > 0 ? t("Written answers waiting") : t("All marked")} onClick={() => onTabChange?.("theory-grading")} />
+        <StatTile index={4} tone="emerald" icon={Trophy} label={t("CBT results")} value={metrics.submitted_results ?? cbtResults.length}
           foot={`${cbtAverage}% class average`} onClick={() => onTabChange?.("results")} />
       </div>
 
@@ -387,7 +394,7 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
         <div className="ts-col">
           <TodayCard schedule={schedule} onOpenTimetable={() => onTabChange?.("timetable")} />
 
-          <SectionCard className="ts-quick-card" icon={Sparkles} title="Jump back in" subtitle="The things teachers do most">
+          <SectionCard className="ts-quick-card" icon={Sparkles} title={t("Jump back in")} subtitle={t("The things teachers do most")}>
             <div className="ts-quick">
               {QUICK_ACTIONS.map((action, index) => {
                 const Icon = action.icon;
@@ -402,8 +409,8 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
                   >
                     <span className="ts-quick__icon" aria-hidden="true"><Icon size={19} strokeWidth={1.9} /></span>
                     <span className="ts-quick__text">
-                      <strong>{action.title}</strong>
-                      <small>{action.text}</small>
+                      <strong>{t(action.title)}</strong>
+                      <small>{t(action.text)}</small>
                     </span>
                     <ArrowRight className="ts-quick__go" size={16} aria-hidden="true" />
                   </button>
@@ -414,20 +421,20 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
 
           <SectionCard
             icon={Inbox}
-            title="Messages"
-            subtitle={unread ? `${pluralize(unread, "unread message")}` : "You're up to date"}
-            action={<button type="button" className="ts-link" onClick={() => onTabChange?.("class-messages")}>Open inbox <ArrowRight size={14} aria-hidden="true" /></button>}
+            title={t("Messages")}
+            subtitle={unread ? `${pluralize(unread, "unread message")}` : t("You're up to date")}
+            action={<button type="button" className="ts-link" onClick={() => onTabChange?.("class-messages")}>{t("Open inbox")} <ArrowRight size={14} aria-hidden="true" /></button>}
           >
             {inbox.length === 0 ? (
-              <EmptyState compact art="inbox" title="Inbox is empty" message="Notes from your admin and replies from parents will land here." />
+              <EmptyState compact art="inbox" title={t("Inbox is empty")} message={t("Notes from your admin and replies from parents will land here.")} />
             ) : (
               <ul className="ts-msgs">
                 {inbox.slice(0, 4).map((message) => (
                   <li key={message.id} className={message.is_read ? "" : "is-unread"}>
                     <Avatar name={message.from_name || message.from || "?"} size={34} />
                     <button type="button" onClick={() => onTabChange?.("class-messages")}>
-                      <strong>{message.from_name || message.from || "Someone"}</strong>
-                      <span>{cleanSubject(message.subject) || (message.body ? String(message.body).slice(0, 60) : "(no subject)")}</span>
+                      <strong>{message.from_name || message.from || t("Someone")}</strong>
+                      <span>{cleanSubject(message.subject) || (message.body ? String(message.body).slice(0, 60) : t("(no subject)"))}</span>
                     </button>
                     <time>{timeAgo(message.created_at || message.sent_at)}</time>
                   </li>
@@ -440,14 +447,14 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
         <div className="ts-col">
           <UpcomingExams exams={exams} onOpen={() => onTabChange?.("past-exams")} />
 
-          <SectionCard icon={LayoutDashboard} title="What you teach" subtitle="Subjects and classes assigned to you">
+          <SectionCard icon={LayoutDashboard} title={t("What you teach")} subtitle={t("Subjects and classes assigned to you")}>
             {subjects.length === 0 && classes.length === 0 ? (
-              <EmptyState compact art="books" title="Nothing assigned yet" message="Your admin assigns subjects and classes. They'll appear here." />
+              <EmptyState compact art="books" title={t("Nothing assigned yet")} message={t("Your admin assigns subjects and classes. They'll appear here.")} />
             ) : (
               <div className="ts-teach">
                 {subjects.length ? (
                   <div>
-                    <p className="ts-mini-label">Subjects</p>
+                    <p className="ts-mini-label">{t("Subjects")}</p>
                     <div className="ts-chips">
                       {subjects.map((subject) => (
                         <span key={subject.id} className="ts-chip" data-tone={toneIndex(subject.name)}>
@@ -459,7 +466,7 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
                 ) : null}
                 {classes.length ? (
                   <div>
-                    <p className="ts-mini-label">Classes</p>
+                    <p className="ts-mini-label">{t("Classes")}</p>
                     <div className="ts-chips">
                       {classes.map((item) => (
                         <span key={item.id} className="ts-chip is-plain">{item.label || item.name}</span>
@@ -474,21 +481,21 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
           {showMoney || showAdvances ? (
             <SectionCard
               icon={Briefcase}
-              title="My pay & requests"
-              subtitle="A quick look at your HR record"
-              action={<button type="button" className="ts-link" onClick={() => onTabChange?.("requests")}>Open HR <ArrowRight size={14} aria-hidden="true" /></button>}
+              title={t("My pay & requests")}
+              subtitle={t("A quick look at your HR record")}
+              action={<button type="button" className="ts-link" onClick={() => onTabChange?.("requests")}>{t("Open HR")} <ArrowRight size={14} aria-hidden="true" /></button>}
             >
               <dl className="ts-facts">
-                {showMoney ? (<div><dt>Monthly salary</dt><dd>{money(profile.monthly_salary)}</dd></div>) : null}
-                {profile.salary_balance != null ? (<div><dt>Balance</dt><dd>{money(profile.salary_balance)}</dd></div>) : null}
-                {Number(profile.advances_received || 0) > 0 ? (<div><dt>Advances received</dt><dd>{money(profile.advances_received)}</dd></div>) : null}
-                <div><dt>Advances awaiting approval</dt><dd>{Number(metrics.pending_advances || 0)}</dd></div>
+                {showMoney ? (<div><dt>{t("Monthly salary")}</dt><dd>{money(profile.monthly_salary)}</dd></div>) : null}
+                {profile.salary_balance != null ? (<div><dt>{t("Balance")}</dt><dd>{money(profile.salary_balance)}</dd></div>) : null}
+                {Number(profile.advances_received || 0) > 0 ? (<div><dt>{t("Advances received")}</dt><dd>{money(profile.advances_received)}</dd></div>) : null}
+                <div><dt>{t("Advances awaiting approval")}</dt><dd>{Number(metrics.pending_advances || 0)}</dd></div>
               </dl>
             </SectionCard>
           ) : null}
 
           {schedule.activities.length ? (
-            <SectionCard icon={CalendarClock} title="On the school calendar" subtitle="Events set by your administrator">
+            <SectionCard icon={CalendarClock} title={t("On the school calendar")} subtitle={t("Events set by your administrator")}>
               <ul className="ts-events">
                 {schedule.activities.slice(0, 4).map((event) => (
                   <li key={event.id} style={{ "--event": event.color || "var(--ts-accent)" }}>
@@ -502,7 +509,7 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
         </div>
       </div>
 
-      {isRefreshing ? <p className="ts-refreshing" role="status">Refreshing your dashboard…</p> : null}
+      {isRefreshing ? <p className="ts-refreshing" role="status">{t("Refreshing your dashboard…")}</p> : null}
     </div>
   );
 }

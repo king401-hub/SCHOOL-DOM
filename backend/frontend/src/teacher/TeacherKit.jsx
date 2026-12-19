@@ -2,6 +2,7 @@
 // Purely presentational + a few tiny hooks; nothing here talks to the API.
 // Styles live in ./teacher-studio.css (scoped under .teacher-workspace-shell).
 import { useCallback, useEffect, useRef, useState } from "react";
+import i18n from "../i18n";
 
 /* ------------------------------------------------------------------ motion */
 
@@ -107,10 +108,10 @@ export const stagger = (index, step = 45) => ({ "--ts-i": Math.min(index, 10), "
 
 export function greetingFor(date = new Date()) {
   const hour = date.getHours();
-  if (hour < 5) return "Burning the midnight oil";
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
+  if (hour < 5) return i18n.t("Burning the midnight oil");
+  if (hour < 12) return i18n.t("Good morning");
+  if (hour < 17) return i18n.t("Good afternoon");
+  return i18n.t("Good evening");
 }
 
 const TITLE_PATTERN = /^(mr|mrs|miss|ms|dr|prof|engr|chief|pastor|rev|alhaji|alhaja|sir|madam)\.?$/i;
