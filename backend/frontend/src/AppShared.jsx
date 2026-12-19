@@ -2892,6 +2892,7 @@ export function MessageInboxPanel({
   onSearchStaffOptions,
   canStartMeetings = false,
 }) {
+  const { t } = useTranslation();
   const [filter, setFilter] = useState("all");
   const [activeThreadKey, setActiveThreadKey] = useState("");
   const [composeForm, setComposeForm] = useState({ recipient: "", subject: "", body: "" });
@@ -2948,11 +2949,11 @@ export function MessageInboxPanel({
       const detail = await onLoadGroupDetail(groupId);
       setGroupDetail(detail);
     } catch (err) {
-      setGroupComposeError(err.message || "Could not load group.");
+      setGroupComposeError(err.message || t("Could not load group."));
     } finally {
       setLoadingGroupDetail(false);
     }
-  }, [onLoadGroupDetail]);
+  }, [onLoadGroupDetail, t]);
 
   useEffect(() => {
     if (chatMode === "group" && activeGroupId) loadGroupDetail(activeGroupId);
@@ -3000,11 +3001,11 @@ export function MessageInboxPanel({
     if (!onSendGroupMessage || !activeGroupId) return;
     const meetLink = groupComposeMeetLink.trim();
     if (!groupComposeBody.trim() && groupComposeAttachments.length === 0 && !meetLink) {
-      setGroupComposeError("Add a message, attachment, or meeting link before sending.");
+      setGroupComposeError(t("Add a message, attachment, or meeting link before sending."));
       return;
     }
     if (meetLink && !MEET_LINK_PATTERN.test(meetLink)) {
-      setGroupComposeError("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx).");
+      setGroupComposeError(t("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx)."));
       return;
     }
     setGroupComposeError("");
@@ -3022,7 +3023,7 @@ export function MessageInboxPanel({
       if (groupAttachmentInputRef.current) groupAttachmentInputRef.current.value = "";
       await loadGroupDetail(activeGroupId);
     } catch (err) {
-      setGroupComposeError(err.message || "Could not send message.");
+      setGroupComposeError(err.message || t("Could not send message."));
     } finally {
       setGroupSending(false);
     }
@@ -3035,7 +3036,7 @@ export function MessageInboxPanel({
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setVoiceRecordError("Voice recording is not supported on this device/browser.");
+      setVoiceRecordError(t("Voice recording is not supported on this device/browser."));
       return;
     }
     try {
@@ -3056,7 +3057,7 @@ export function MessageInboxPanel({
       mediaRecorderRef.current = recorder;
       setIsRecordingVoice(true);
     } catch (err) {
-      setVoiceRecordError("Microphone access was denied or is unavailable.");
+      setVoiceRecordError(t("Microphone access was denied or is unavailable."));
     }
   };
 
@@ -3067,14 +3068,14 @@ export function MessageInboxPanel({
     try {
       await onUpdateGroup(group.id, { is_active: !group.is_active });
     } catch (err) {
-      setGroupActionError(err.message || "Could not update group.");
+      setGroupActionError(err.message || t("Could not update group."));
     }
   };
 
   const handleDeleteGroup = async (group) => {
     if (!onDeleteGroup) return;
     setOpenGroupMenuId("");
-    if (typeof window !== "undefined" && !window.confirm(`Delete "${group.name}"? This cannot be undone.`)) return;
+    if (typeof window !== "undefined" && !window.confirm(t("Delete \"{{name}}\"? This cannot be undone.", { name: group.name }))) return;
     setGroupActionError("");
     try {
       await onDeleteGroup(group.id);
@@ -3083,7 +3084,7 @@ export function MessageInboxPanel({
         setGroupDetail(null);
       }
     } catch (err) {
-      setGroupActionError(err.message || "Could not delete group.");
+      setGroupActionError(err.message || t("Could not delete group."));
     }
   };
 
@@ -3146,9 +3147,9 @@ export function MessageInboxPanel({
       if (!threadMap.has(key)) {
         threadMap.set(key, {
           key,
-          name: seed.name || "Conversation",
+          name: seed.name || t("Conversation"),
           email: seed.email || "",
-          role: seed.role || "Contact",
+          role: seed.role || t("Contact"),
           messages: [],
           unread: 0,
           latestAt: "",
@@ -3179,9 +3180,9 @@ export function MessageInboxPanel({
       const email = isOutgoing ? message.to_email || "" : message.from_email || message.sender_email || "";
       const key = email ? `contact:${email}` : `sender:${message.from || message.from_name || message.id}`;
       const thread = upsertThread(key, {
-        name: isOutgoing ? message.to_name || email || "Recipient" : message.from || message.from_name || email || "Unknown sender",
+        name: isOutgoing ? message.to_name || email || t("Recipient") : message.from || message.from_name || email || t("Unknown sender"),
         email,
-        role: message.from_role || "Contact",
+        role: message.from_role || t("Contact"),
       });
       thread.contactOnly = false;
       thread.messages.push(message);
@@ -3189,7 +3190,7 @@ export function MessageInboxPanel({
       const createdAt = message.created_at || message.sent_at || "";
       if (!thread.latestAt || new Date(createdAt || 0) > new Date(thread.latestAt || 0)) {
         thread.latestAt = createdAt;
-        thread.preview = messageSubject(message) || messageBody(message) || (messageAttachments(message).length ? "Attachment" : "");
+        thread.preview = messageSubject(message) || messageBody(message) || (messageAttachments(message).length ? t("Attachment") : "");
       }
     });
 
@@ -3199,7 +3200,7 @@ export function MessageInboxPanel({
         messages: thread.messages.sort((a, b) => new Date(a.created_at || a.sent_at || 0) - new Date(b.created_at || b.sent_at || 0)),
       }))
       .sort((a, b) => new Date(b.latestAt || 0) - new Date(a.latestAt || 0));
-  }, [localSentMessages, messages, recipientOptions]);
+  }, [localSentMessages, messages, recipientOptions, t]);
 
   useEffect(() => {
     if (conversationThreads.length === 0) {
@@ -3234,26 +3235,26 @@ export function MessageInboxPanel({
       return recipientOptions;
     }
     return [
-      { value: activeThread.email, label: `${activeThread.name} - ${activeThread.role || "Contact"}` },
+      { value: activeThread.email, label: `${activeThread.name} - ${activeThread.role || t("Contact")}` },
       ...recipientOptions,
     ];
-  }, [activeThread, recipientOptions]);
+  }, [activeThread, recipientOptions, t]);
   const composerRecipient = composerRecipientOptions.find((option) => option.value === composeForm.recipient);
 
   const handleComposeSubmit = async (event) => {
     event.preventDefault();
     if (!onComposeSubmit) return;
     if (!composeForm.recipient) {
-      setComposeError("Select a recipient before sending.");
+      setComposeError(t("Select a recipient before sending."));
       return;
     }
     if (!composeForm.body.trim() && composeAttachments.length === 0 && !composeMeetLink.trim()) {
-      setComposeError("Add a message or attachment before sending.");
+      setComposeError(t("Add a message or attachment before sending."));
       return;
     }
     const trimmedMeetLink = composeMeetLink.trim();
     if (trimmedMeetLink && !MEET_LINK_PATTERN.test(trimmedMeetLink)) {
-      setComposeError("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx).");
+      setComposeError(t("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx)."));
       return;
     }
     setComposeError("");
@@ -3268,7 +3269,7 @@ export function MessageInboxPanel({
         local_scope: localMessageScope,
         to_email: composeForm.recipient,
         to_name: selectedRecipient?.label || composerRecipient?.label || composeForm.recipient,
-        from: "You",
+        from: t("You"),
         subject: composeForm.subject.trim(),
         body: composeForm.body.trim(),
         attachments: composeAttachments.map((file) => ({
@@ -3285,7 +3286,7 @@ export function MessageInboxPanel({
         writeLocalSentMessages(next, localMessageScope);
         return next;
       });
-      setComposeFeedback(trimmedMeetLink ? "Meeting invite sent." : "Message sent.");
+      setComposeFeedback(trimmedMeetLink ? t("Meeting invite sent.") : t("Message sent."));
       setComposeForm((prev) => ({ ...prev, subject: "", body: "" }));
       setComposeAttachments([]);
       setComposeMeetLink("");
@@ -3295,7 +3296,7 @@ export function MessageInboxPanel({
       }
       await onRefresh?.();
     } catch (submissionError) {
-      setComposeError(submissionError.message || "Could not send message.");
+      setComposeError(submissionError.message || t("Could not send message."));
     } finally {
       setIsComposing(false);
     }
@@ -3368,18 +3369,18 @@ export function MessageInboxPanel({
             <h3>{title}</h3>
             {totalUnread > 0 && <span className="chat-unread-badge">{totalUnread}</span>}
           </div>
-          <button type="button" className="chat-sidebar-close-btn" onClick={() => setSidebarOpen(false)} aria-label="Close conversations"><XIcon size={18} /></button>
+          <button type="button" className="chat-sidebar-close-btn" onClick={() => setSidebarOpen(false)} aria-label={t("Close conversations")}><XIcon size={18} /></button>
         </div>
 
         <div className="chat-search-wrap">
           <Search size={14} className="chat-search-icon" />
-          <input className="chat-search-input" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search conversations…" aria-label="Search conversations" />
+          <input className="chat-search-input" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder={t("Search conversations…")} aria-label={t("Search conversations")} />
         </div>
 
         <div className="chat-filter-tabs">
-          <button type="button" className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All</button>
-          <button type="button" className={filter === "unread" ? "active" : ""} onClick={() => setFilter("unread")}>Unread {totalUnread > 0 && <b>{totalUnread}</b>}</button>
-          <button type="button" className={filter === "groups" ? "active" : ""} onClick={() => setFilter("groups")}>Groups {totalGroupUnread > 0 && <b>{totalGroupUnread}</b>}</button>
+          <button type="button" className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>{t("All")}</button>
+          <button type="button" className={filter === "unread" ? "active" : ""} onClick={() => setFilter("unread")}>{t("Unread")} {totalUnread > 0 && <b>{totalUnread}</b>}</button>
+          <button type="button" className={filter === "groups" ? "active" : ""} onClick={() => setFilter("groups")}>{t("Groups")} {totalGroupUnread > 0 && <b>{totalGroupUnread}</b>}</button>
         </div>
 
         {canManageGroups ? (
@@ -3389,15 +3390,15 @@ export function MessageInboxPanel({
               className={`chat-groups-manage-toggle${showGroupsManagement ? " open" : ""}`}
               onClick={() => setShowGroupsManagement((previous) => !previous)}
             >
-              <span>Manage Groups</span>
+              <span>{t("Manage Groups")}</span>
               <ChevronDown size={16} className="chat-groups-manage-chevron" />
             </button>
             <div className={`chat-groups-manage-panel${showGroupsManagement ? " open" : ""}`}>
-              <button type="button" className="chat-groups-new-btn" onClick={() => setGroupModalMode("create")}>+ New Group</button>
+              <button type="button" className="chat-groups-new-btn" onClick={() => setGroupModalMode("create")}>+ {t("New Group")}</button>
               {groupActionError ? <p className="form-feedback error compact">{groupActionError}</p> : null}
               <div className="chat-groups-manage-list">
                 {groups.length === 0 ? (
-                  <p className="chat-empty-hint">No groups yet. Create one to get started.</p>
+                  <p className="chat-empty-hint">{t("No groups yet. Create one to get started.")}</p>
                 ) : (
                   groups.map((group) => (
                     <div key={group.id} className="chat-groups-manage-row">
@@ -3405,18 +3406,18 @@ export function MessageInboxPanel({
                         <span className={`chat-groups-status-dot${group.is_active ? " active" : ""}`} />
                         <span className="chat-groups-manage-row-text">
                           <span className="chat-groups-manage-row-name">{group.name}</span>
-                          <small>{group.class_label || "Custom group"} · {group.member_count} member{group.member_count === 1 ? "" : "s"}</small>
+                          <small>{group.class_label || t("Custom group")} · {group.member_count} member{group.member_count === 1 ? "" : "s"}</small>
                         </span>
                       </button>
                       <div className="chat-groups-manage-row-actions">
-                        <button type="button" onClick={() => setOpenGroupMenuId((current) => (current === group.id ? "" : group.id))} aria-label="Group actions">
+                        <button type="button" onClick={() => setOpenGroupMenuId((current) => (current === group.id ? "" : group.id))} aria-label={t("Group actions")}>
                           <MoreVertical size={16} />
                         </button>
                         {openGroupMenuId === group.id ? (
                           <div className="chat-groups-menu">
-                            <button type="button" onClick={() => { setGroupModalMode(group); setOpenGroupMenuId(""); }}>Edit</button>
-                            <button type="button" onClick={() => handleToggleGroupActive(group)}>{group.is_active ? "Archive" : "Activate"}</button>
-                            <button type="button" className="danger" onClick={() => handleDeleteGroup(group)}>Delete</button>
+                            <button type="button" onClick={() => { setGroupModalMode(group); setOpenGroupMenuId(""); }}>{t("Edit")}</button>
+                            <button type="button" onClick={() => handleToggleGroupActive(group)}>{group.is_active ? t("Archive") : t("Activate")}</button>
+                            <button type="button" className="danger" onClick={() => handleDeleteGroup(group)}>{t("Delete")}</button>
                           </div>
                         ) : null}
                       </div>
@@ -3431,7 +3432,7 @@ export function MessageInboxPanel({
         <div className="chat-thread-list">
           {filter === "groups" ? (
             filteredGroups.length === 0 ? (
-              <p className="chat-empty-hint">No groups yet.</p>
+              <p className="chat-empty-hint">{t("No groups yet.")}</p>
             ) : (
               filteredGroups.map((group) => (
                 <button
@@ -3444,7 +3445,7 @@ export function MessageInboxPanel({
                   <span className="chat-thread-body">
                     <span className="chat-thread-name">{group.name}</span>
                     <span className="chat-thread-preview">
-                      {group.last_message ? (group.last_message.body || "Attachment") : `${group.member_count} member${group.member_count === 1 ? "" : "s"}`}
+                      {group.last_message ? (group.last_message.body || t("Attachment")) : `${group.member_count} member${group.member_count === 1 ? "" : "s"}`}
                     </span>
                   </span>
                   <span className="chat-thread-meta">
@@ -3456,7 +3457,7 @@ export function MessageInboxPanel({
               ))
             )
           ) : filteredThreads.length === 0 ? (
-            <p className="chat-empty-hint">No conversations found.</p>
+            <p className="chat-empty-hint">{t("No conversations found.")}</p>
           ) : (
             filteredThreads.map((thread) => (
               <button
@@ -3468,7 +3469,7 @@ export function MessageInboxPanel({
                 <span className="chat-thread-avatar" data-letter={thread.name.slice(0, 1).toUpperCase()}>{thread.name.slice(0, 1).toUpperCase()}</span>
                 <span className="chat-thread-body">
                   <span className="chat-thread-name">{thread.name}</span>
-                  <span className="chat-thread-preview">{thread.preview || thread.role || "Start a conversation"}</span>
+                  <span className="chat-thread-preview">{thread.preview || thread.role || t("Start a conversation")}</span>
                 </span>
                 <span className="chat-thread-meta">
                   {thread.latestAt && <span className="chat-thread-time">{formatDate(thread.latestAt)}</span>}
@@ -3484,7 +3485,7 @@ export function MessageInboxPanel({
       <section className="chat-panel">
         {/* Header */}
         <header className="chat-panel-head">
-          <button type="button" className="chat-mobile-menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Show conversations">
+          <button type="button" className="chat-mobile-menu-btn" onClick={() => setSidebarOpen(true)} aria-label={t("Show conversations")}>
             <span /><span /><span />
           </button>
           {chatMode === "group" && activeGroup ? (
@@ -3504,11 +3505,11 @@ export function MessageInboxPanel({
               </div>
             </div>
           ) : (
-            <div className="chat-head-contact"><strong>New conversation</strong></div>
+            <div className="chat-head-contact"><strong>{t("New conversation")}</strong></div>
           )}
           <div className="chat-head-actions">
             {chatMode === "contact" && activeThread?.unread > 0 && (
-              <button type="button" className="chat-icon-btn" onClick={markThreadRead} title="Mark all read">
+              <button type="button" className="chat-icon-btn" onClick={markThreadRead} title={t("Mark all read")}>
                 <CheckCheck size={18} />
               </button>
             )}
@@ -3519,7 +3520,7 @@ export function MessageInboxPanel({
         {chatMode === "group" ? (
         <div className="chat-body" ref={groupChatBodyRef}>
           {loadingGroupDetail && !groupDetail ? (
-            <div className="chat-empty-state"><span className="chat-empty-icon">💬</span><p>Loading messages…</p></div>
+            <div className="chat-empty-state"><span className="chat-empty-icon">💬</span><p>{t("Loading messages…")}</p></div>
           ) : (groupDetail?.messages || []).length ? (
             groupDetail.messages.map((message) => (
               <div key={message.id} className={`chat-bubble-wrap${message.outgoing ? " out" : " in"}`}>
@@ -3529,7 +3530,7 @@ export function MessageInboxPanel({
                   </span>
                 )}
                 <div className={`chat-bubble${message.outgoing ? " out" : " in"}${message.is_announcement ? " announcement" : ""}`}>
-                  {message.is_announcement ? <span className="chat-bubble-announcement-tag"><Megaphone size={12} /> Announcement</span> : null}
+                  {message.is_announcement ? <span className="chat-bubble-announcement-tag"><Megaphone size={12} /> {t("Announcement")}</span> : null}
                   {!message.outgoing && <p className="chat-bubble-subject">{message.sender_name}</p>}
                   {message.body && <p className="chat-bubble-text">{message.body}</p>}
                   {(message.attachments || []).length > 0 && (
@@ -3548,7 +3549,7 @@ export function MessageInboxPanel({
           ) : (
             <div className="chat-empty-state">
               <span className="chat-empty-icon">💬</span>
-              <p>{activeGroup ? "No messages yet — say hello!" : "Select a group to view the conversation."}</p>
+              <p>{activeGroup ? t("No messages yet — say hello!") : t("Select a group to view the conversation.")}</p>
             </div>
           )}
         </div>
@@ -3583,11 +3584,11 @@ export function MessageInboxPanel({
                         </span>
                         <span className="chat-bubble-btns">
                           {!isOut && !message.is_read && (
-                            <button type="button" disabled={actionBusyId === `read:${message.id}`} onClick={() => handleMarkRead(message.id)} title="Mark read">
+                            <button type="button" disabled={actionBusyId === `read:${message.id}`} onClick={() => handleMarkRead(message.id)} title={t("Mark read")}>
                               <Check size={12} />
                             </button>
                           )}
-                          <button type="button" disabled={actionBusyId === `delete:${message.id}`} onClick={() => handleDelete(message.id)} title="Delete">
+                          <button type="button" disabled={actionBusyId === `delete:${message.id}`} onClick={() => handleDelete(message.id)} title={t("Delete")}>
                             <Trash2 size={12} />
                           </button>
                         </span>
@@ -3600,7 +3601,7 @@ export function MessageInboxPanel({
           ) : (
             <div className="chat-empty-state">
               <span className="chat-empty-icon">💬</span>
-              <p>{activeThread ? "No messages yet — say hello!" : "Select a conversation to get started."}</p>
+              <p>{activeThread ? t("No messages yet — say hello!") : t("Select a conversation to get started.")}</p>
             </div>
           )}
         </div>
@@ -3629,7 +3630,7 @@ export function MessageInboxPanel({
                   <MeetingLinkField value={groupComposeMeetLink} onChange={setGroupComposeMeetLink} disabled={groupSending} />
                 ) : (
                   <button type="button" className="meeting-link-toggle-btn" onClick={() => setShowGroupMeetField(true)}>
-                    <Video size={14} aria-hidden="true" /> Start a meeting
+                    <Video size={14} aria-hidden="true" /> {t("Start a meeting")}
                   </button>
                 )
               ) : null}
@@ -3639,11 +3640,11 @@ export function MessageInboxPanel({
                   value={groupComposeBody}
                   onChange={(e) => setGroupComposeBody(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleGroupComposeSubmit(e); } }}
-                  placeholder={`Message ${activeGroup?.name || "group"}…`}
-                  aria-label="Write a group message"
+                  placeholder={t("Message {{name}}…", { name: activeGroup?.name || t("group") })}
+                  aria-label={t("Write a group message")}
                   rows={1}
                 />
-                <label className="chat-composer-icon-btn" title="Attach file" aria-label="Attach file">
+                <label className="chat-composer-icon-btn" title={t("Attach file")} aria-label={t("Attach file")}>
                   <Paperclip size={20} />
                   <input ref={groupAttachmentInputRef} type="file" multiple onChange={handleGroupAttachmentChange} style={{display:"none"}} />
                 </label>
@@ -3651,12 +3652,12 @@ export function MessageInboxPanel({
                   type="button"
                   className={`chat-composer-icon-btn${isRecordingVoice ? " recording" : ""}`}
                   onClick={handleToggleVoiceRecording}
-                  title={isRecordingVoice ? "Stop recording" : "Record voice note"}
-                  aria-label="Record voice note"
+                  title={isRecordingVoice ? t("Stop recording") : t("Record voice note")}
+                  aria-label={t("Record voice note")}
                 >
                   <Mic size={20} />
                 </button>
-                <button type="submit" className="chat-send-btn" disabled={groupSending} aria-label="Send" title="Send (Enter)">
+                <button type="submit" className="chat-send-btn" disabled={groupSending} aria-label={t("Send")} title={t("Send (Enter)")}>
                   {groupSending ? <span className="chat-send-spinner" /> : <Send size={18} />}
                 </button>
               </div>
@@ -3685,7 +3686,7 @@ export function MessageInboxPanel({
                 <MeetingLinkField value={composeMeetLink} onChange={setComposeMeetLink} disabled={isComposing} />
               ) : (
                 <button type="button" className="meeting-link-toggle-btn" onClick={() => setShowComposeMeetField(true)}>
-                  <Video size={14} aria-hidden="true" /> Start a meeting
+                  <Video size={14} aria-hidden="true" /> {t("Start a meeting")}
                 </button>
               )
             ) : null}
@@ -3696,8 +3697,8 @@ export function MessageInboxPanel({
                   type="button"
                   className="chat-composer-icon-btn"
                   onClick={() => setShowEmojiPicker((p) => !p)}
-                  aria-label="Insert emoji"
-                  title="Emoji"
+                  aria-label={t("Insert emoji")}
+                  title={t("Emoji")}
                 >
                   <Smile size={20} />
                 </button>
@@ -3719,13 +3720,13 @@ export function MessageInboxPanel({
                 value={composeForm.body}
                 onChange={(e) => setComposeForm((p) => ({ ...p, body: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleComposeSubmit(e); } }}
-                placeholder={composerRecipient ? `Message ${composerRecipient.label.split(" - ")[0]}…` : "Write a message…"}
-                aria-label="Write a message"
+                placeholder={composerRecipient ? t("Message {{name}}…", { name: composerRecipient.label.split(" - ")[0] }) : t("Write a message…")}
+                aria-label={t("Write a message")}
                 rows={1}
               />
 
               {/* Paperclip / attach */}
-              <label className="chat-composer-icon-btn" title="Attach file" aria-label="Attach file">
+              <label className="chat-composer-icon-btn" title={t("Attach file")} aria-label={t("Attach file")}>
                 <Paperclip size={20} />
                 <input ref={attachmentInputRef} type="file" multiple onChange={handleAttachmentChange} style={{display:"none"}} />
               </label>
@@ -3735,8 +3736,8 @@ export function MessageInboxPanel({
                 type="submit"
                 className="chat-send-btn"
                 disabled={composerRecipientOptions.length === 0 || isComposing}
-                aria-label="Send"
-                title="Send (Enter)"
+                aria-label={t("Send")}
+                title={t("Send (Enter)")}
               >
                 {isComposing ? <span className="chat-send-spinner" /> : <Send size={18} />}
               </button>

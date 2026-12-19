@@ -4770,6 +4770,7 @@ function StaffSchoolActivitiesPage({ session, onNavigate }) {
 }
 
 function StaffSelfServicePanel({ session, initialData = null, standalone = false, showAttendance = true, showMessages = true, onRefresh, onNavigate }) {
+  const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState(initialData || null);
   const [employmentLetter, setEmploymentLetter] = useState(null);
   const [letterBusy, setLetterBusy] = useState(false);
@@ -5082,7 +5083,7 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
 
       {showMessages ? (
         <MessageInboxPanel
-          title="Staff Messages"
+          title={t("Staff Messages")}
           messages={messageData?.inbox || []}
           recipientOptions={staffRecipientOptions}
           sessionScope={`${session?.school?.id || session?.school?.school_code || messageData?.school?.id || messageData?.school?.school_code || "school"}:${session?.user?.id || session?.user?.email || "user"}`}

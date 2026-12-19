@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 import { X, User, MapPin, Users, GraduationCap, Heart, Lock, Activity, ShieldAlert, ChevronDown, Download, Clock, Copy, Briefcase, CalendarClock, Wallet, UserCheck, CheckCircle2, XCircle, Banknote, Eye, EyeOff, Smartphone, Building2 } from "lucide-react";
 import {
   API_BASE_URL,
@@ -17155,6 +17156,7 @@ function AdminMessagesScreen({
   onCreateGroup, onUpdateGroup, onDeleteGroup, onAddGroupMembers, onRemoveGroupMember, onAddGroupClass, onSearchStaffOptions,
   onLoadDepartments,
 }) {
+  const { t } = useTranslation();
   const summary = data?.summary || {};
   const announcements = data?.announcements || [];
   const recipients = data?.recipients || [];
@@ -17212,7 +17214,7 @@ function AdminMessagesScreen({
           ) : null}
 
           <MessageInboxPanel
-            title="Admin Chat"
+            title={t("Admin Chat")}
             messages={data?.inbox || data?.messages || []}
             recipientOptions={recipientOptions}
             onComposeSubmit={handleChatSend}
