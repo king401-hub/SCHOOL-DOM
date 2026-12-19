@@ -557,10 +557,11 @@ class StudentSubjectScore(TenantAwareModel, TimeStampedModel):
             return None
 
 
-# Fixed report-card catalogs for StudentTraitRecord. Nothing in these two
-# lists carries a grade - a class teacher just flags which ones apply to a
-# student for the term, and the report card prints whichever were flagged,
-# in this order, under "Affective Traits" / "Psychomotor Skills".
+# Fixed report-card catalogs for StudentTraitRecord. A class teacher flags
+# which of these apply to a student for the term (each with its own optional
+# free-text rating - see StudentTraitRecord.rating), and the report card
+# prints whichever were flagged, in this order, under "Affective Traits" /
+# "Psychomotor Skills".
 AFFECTIVE_TRAITS = [
     "Time Management & Punctuality",
     "Cognitive Engagement & Focus",
@@ -594,9 +595,10 @@ PSYCHOMOTOR_SKILLS = [
 class StudentTraitRecord(TenantAwareModel, TimeStampedModel):
     """A single affective trait or psychomotor skill (from AFFECTIVE_TRAITS /
     PSYCHOMOTOR_SKILLS above) flagged by a class teacher as applicable to a
-    student for a term. No score - the report card just lists whichever
-    traits have a record, the same plain-list format the school's existing
-    paper report card already uses."""
+    student for a term, with an optional free-text rating (see `rating`
+    below). The report card lists whichever traits have a record, alongside
+    their rating if one was given - the same plain-list format the school's
+    existing paper report card already uses."""
     AFFECTIVE = "affective"
     PSYCHOMOTOR = "psychomotor"
     CATEGORY_CHOICES = [(AFFECTIVE, "Affective Trait"), (PSYCHOMOTOR, "Psychomotor Skill")]
@@ -613,6 +615,11 @@ class StudentTraitRecord(TenantAwareModel, TimeStampedModel):
     )
     category = models.CharField(max_length=20, choices=CATEGORY_CHOICES)
     trait_name = models.CharField(max_length=120)
+    # Free-text, not a fixed scale - schools already use their own convention
+    # on their paper report card (a number, a letter, a word like "Good").
+    # Blank still means "flagged with no figure given", same as before this
+    # field existed.
+    rating = models.CharField(max_length=20, blank=True, default="")
     teacher = models.ForeignKey(
         "users.User",
         on_delete=models.SET_NULL,

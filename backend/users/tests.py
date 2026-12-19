@@ -9136,8 +9136,9 @@ class ClassResultSnapshotTests(TestCase):
 class StudentTraitRecordTests(TestCase):
     """The report card's Affective Traits / Psychomotor Skills tables - a
     class teacher flags which of the two fixed catalogs apply to a student
-    for the active term (no grade, just a plain list), and the single
-    report card (_student_result_report) prints whichever were flagged."""
+    for the active term, each with an optional free-text rating, and the
+    single report card (_student_result_report) prints whichever were
+    flagged, alongside their rating."""
 
     def setUp(self):
         self.client = APIClient()
@@ -9211,8 +9212,11 @@ class StudentTraitRecordTests(TestCase):
             "/api/app/results/traits/save/",
             {
                 "student_id": self.student.student_id,
-                "affective": ["Time Management & Punctuality", "Emotional Regulation"],
-                "psychomotor": ["Calligraphy & Script Legibility"],
+                "affective": [
+                    {"name": "Time Management & Punctuality", "rating": "Excellent"},
+                    {"name": "Emotional Regulation", "rating": "5"},
+                ],
+                "psychomotor": [{"name": "Calligraphy & Script Legibility", "rating": ""}],
             },
             format="json",
         )
@@ -9226,9 +9230,29 @@ class StudentTraitRecordTests(TestCase):
         # Printed in catalog order, not the order they were submitted in.
         self.assertEqual(
             read_response.data["selected"]["affective"],
-            ["Time Management & Punctuality", "Emotional Regulation"],
+            [
+                {"name": "Time Management & Punctuality", "rating": "Excellent"},
+                {"name": "Emotional Regulation", "rating": "5"},
+            ],
         )
-        self.assertEqual(read_response.data["selected"]["psychomotor"], ["Calligraphy & Script Legibility"])
+        self.assertEqual(
+            read_response.data["selected"]["psychomotor"],
+            [{"name": "Calligraphy & Script Legibility", "rating": ""}],
+        )
+
+    def test_a_bare_trait_name_with_no_rating_is_still_accepted(self):
+        # An older cached frontend bundle mid-reload right after this
+        # feature deploys might still post plain strings - must not break.
+        self.client.force_authenticate(user=self.teacher_user)
+        save_response = self.client.post(
+            "/api/app/results/traits/save/",
+            {"student_id": self.student.student_id, "affective": ["Emotional Regulation"], "psychomotor": []},
+            format="json",
+        )
+        self.assertEqual(save_response.status_code, 200, save_response.data)
+        record = StudentTraitRecord.objects.get(student=self.student, term=self.term)
+        self.assertEqual(record.trait_name, "Emotional Regulation")
+        self.assertEqual(record.rating, "")
 
     def test_resaving_replaces_the_previous_selection_rather_than_appending(self):
         self.client.force_authenticate(user=self.teacher_user)
@@ -9289,8 +9313,11 @@ class StudentTraitRecordTests(TestCase):
             "/api/app/results/traits/save/",
             {
                 "student_id": self.student.student_id,
-                "affective": ["Emotional Regulation", "Time Management & Punctuality"],
-                "psychomotor": ["Calligraphy & Script Legibility"],
+                "affective": [
+                    {"name": "Emotional Regulation", "rating": "Good"},
+                    {"name": "Time Management & Punctuality", "rating": "Excellent"},
+                ],
+                "psychomotor": [{"name": "Calligraphy & Script Legibility", "rating": "4"}],
             },
             format="json",
         )
@@ -9300,9 +9327,15 @@ class StudentTraitRecordTests(TestCase):
         report = response.data["report_card"]
         self.assertEqual(
             report["affective_traits"],
-            ["Time Management & Punctuality", "Emotional Regulation"],
+            [
+                {"name": "Time Management & Punctuality", "rating": "Excellent"},
+                {"name": "Emotional Regulation", "rating": "Good"},
+            ],
         )
-        self.assertEqual(report["psychomotor_skills"], ["Calligraphy & Script Legibility"])
+        self.assertEqual(
+            report["psychomotor_skills"],
+            [{"name": "Calligraphy & Script Legibility", "rating": "4"}],
+        )
 
     def test_report_card_traits_are_empty_when_none_flagged(self):
         self.client.force_authenticate(user=self.admin)

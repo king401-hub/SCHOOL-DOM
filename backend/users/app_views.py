@@ -13506,13 +13506,18 @@ def _student_result_report(student_profile, class_group=None, term=None, request
 
     # Affective Traits / Psychomotor Skills: whichever of the two fixed
     # catalogs the class teacher flagged for this student this term (see
-    # StudentTraitRecord) - printed in catalog order, not insertion order.
+    # StudentTraitRecord), each with its own optional rating - printed in
+    # catalog order, not insertion order.
     trait_qs = StudentTraitRecord.objects.filter(student=student_profile)
     if term:
         trait_qs = trait_qs.filter(term=term)
-    flagged_traits = set(trait_qs.values_list("trait_name", flat=True))
-    affective_traits = [name for name in AFFECTIVE_TRAITS if name in flagged_traits]
-    psychomotor_skills = [name for name in PSYCHOMOTOR_SKILLS if name in flagged_traits]
+    trait_ratings = dict(trait_qs.values_list("trait_name", "rating"))
+    affective_traits = [
+        {"name": name, "rating": trait_ratings[name]} for name in AFFECTIVE_TRAITS if name in trait_ratings
+    ]
+    psychomotor_skills = [
+        {"name": name, "rating": trait_ratings[name]} for name in PSYCHOMOTOR_SKILLS if name in trait_ratings
+    ]
 
     return {
         "school": _school_payload(student_profile.user.tenant, request),
@@ -15171,7 +15176,7 @@ def student_trait_selection(request):
         term = _active_term(user)
 
     trait_qs = StudentTraitRecord.objects.filter(student=student_profile, term=term) if term else StudentTraitRecord.objects.none()
-    flagged = set(trait_qs.values_list("trait_name", flat=True))
+    ratings_by_name = dict(trait_qs.values_list("trait_name", "rating"))
 
     return Response(
         {
@@ -15179,8 +15184,12 @@ def student_trait_selection(request):
             "term": {"id": term.id, "name": term.name} if term else None,
             "catalog": {"affective": AFFECTIVE_TRAITS, "psychomotor": PSYCHOMOTOR_SKILLS},
             "selected": {
-                "affective": [name for name in AFFECTIVE_TRAITS if name in flagged],
-                "psychomotor": [name for name in PSYCHOMOTOR_SKILLS if name in flagged],
+                "affective": [
+                    {"name": name, "rating": ratings_by_name[name]} for name in AFFECTIVE_TRAITS if name in ratings_by_name
+                ],
+                "psychomotor": [
+                    {"name": name, "rating": ratings_by_name[name]} for name in PSYCHOMOTOR_SKILLS if name in ratings_by_name
+                ],
             },
         }
     )
@@ -15218,8 +15227,26 @@ def save_student_trait_selection(request):
     raw_psychomotor = request.data.get("psychomotor") or []
     if not isinstance(raw_affective, (list, tuple)) or not isinstance(raw_psychomotor, (list, tuple)):
         return Response({"success": False, "message": "affective and psychomotor must be lists of trait names."}, status=status.HTTP_400_BAD_REQUEST)
-    affective_selected = list(dict.fromkeys(name for name in raw_affective if name in AFFECTIVE_TRAITS))
-    psychomotor_selected = list(dict.fromkeys(name for name in raw_psychomotor if name in PSYCHOMOTOR_SKILLS))
+
+    def _parse_entries(raw_items, catalog):
+        # Each item is normally {"name": ..., "rating": ...} - a bare string
+        # (no rating) is also accepted, so an older cached frontend bundle
+        # still mid-reload right after this feature deploys doesn't just
+        # start failing every save.
+        parsed = {}
+        for item in raw_items:
+            if isinstance(item, dict):
+                name = str(item.get("name") or "").strip()
+                rating = str(item.get("rating") or "").strip()[:20]
+            else:
+                name = str(item or "").strip()
+                rating = ""
+            if name in catalog:
+                parsed[name] = rating
+        return parsed
+
+    affective_selected = _parse_entries(raw_affective, AFFECTIVE_TRAITS)
+    psychomotor_selected = _parse_entries(raw_psychomotor, PSYCHOMOTOR_SKILLS)
 
     tenant_obj = _tenant_for_model(StudentTraitRecord, user)
     with db_transaction.atomic():
@@ -15228,16 +15255,16 @@ def save_student_trait_selection(request):
             [
                 StudentTraitRecord(
                     tenant=tenant_obj, student=student_profile, term=term,
-                    category=StudentTraitRecord.AFFECTIVE, trait_name=name, teacher=user,
+                    category=StudentTraitRecord.AFFECTIVE, trait_name=name, rating=rating, teacher=user,
                 )
-                for name in affective_selected
+                for name, rating in affective_selected.items()
             ]
             + [
                 StudentTraitRecord(
                     tenant=tenant_obj, student=student_profile, term=term,
-                    category=StudentTraitRecord.PSYCHOMOTOR, trait_name=name, teacher=user,
+                    category=StudentTraitRecord.PSYCHOMOTOR, trait_name=name, rating=rating, teacher=user,
                 )
-                for name in psychomotor_selected
+                for name, rating in psychomotor_selected.items()
             ]
         )
 

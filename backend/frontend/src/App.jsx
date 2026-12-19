@@ -114,6 +114,8 @@ import {
   TopbarClock,
   describeReceiptOutcome,
   LanguageSwitcher,
+  traitSelectionToMap,
+  traitMapToEntries,
 } from "./AppShared";
 import { TeacherExamManager, TeacherExamBuilder, TeacherPastExamsPanel, ClassMessageComposer, TheoryGradingPanel } from "./TeacherExamPanels";
 import { getLastActiveExamId, clearLastActiveExamId } from "./examBuilderDraft";
@@ -5847,7 +5849,7 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
   const [traitStudentOptions, setTraitStudentOptions] = useState([]);
   const [traitStudentsLoading, setTraitStudentsLoading] = useState(false);
   const [traitCatalog, setTraitCatalog] = useState({ affective: [], psychomotor: [] });
-  const [traitSelected, setTraitSelected] = useState({ affective: [], psychomotor: [] });
+  const [traitSelected, setTraitSelected] = useState({ affective: {}, psychomotor: {} });
   const [traitTermName, setTraitTermName] = useState("");
   const [traitLoading, setTraitLoading] = useState(false);
   const [traitSaving, setTraitSaving] = useState(false);
@@ -5881,7 +5883,7 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
   useEffect(() => {
     if (!traitStudentId) {
       setTraitCatalog({ affective: [], psychomotor: [] });
-      setTraitSelected({ affective: [], psychomotor: [] });
+      setTraitSelected({ affective: {}, psychomotor: {} });
       setTraitTermName("");
       return undefined;
     }
@@ -5894,7 +5896,7 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
         const result = await requestJson(session, "GET", `/api/app/results/traits/?student_id=${encodeURIComponent(traitStudentId)}`);
         if (cancelled) return;
         setTraitCatalog(result?.catalog || { affective: [], psychomotor: [] });
-        setTraitSelected(result?.selected || { affective: [], psychomotor: [] });
+        setTraitSelected(traitSelectionToMap(result?.selected));
         setTraitTermName(result?.term?.name || "");
       } catch (loadError) {
         if (!cancelled) setTraitError(loadError.message || "Could not load traits.");
@@ -5905,12 +5907,8 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
     return () => { cancelled = true; };
   }, [session, traitStudentId]);
 
-  const toggleTrait = (category, name) => {
-    setTraitSelected((prev) => {
-      const current = prev[category] || [];
-      const next = current.includes(name) ? current.filter((item) => item !== name) : [...current, name];
-      return { ...prev, [category]: next };
-    });
+  const setTraitRating = (category, name, rating) => {
+    setTraitSelected((prev) => ({ ...prev, [category]: { ...prev[category], [name]: rating } }));
   };
 
   const handleSaveTraits = async () => {
@@ -5921,8 +5919,8 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
     try {
       await requestJson(session, "POST", "/api/app/results/traits/save/", {
         student_id: traitStudentId,
-        affective: traitSelected.affective,
-        psychomotor: traitSelected.psychomotor,
+        affective: traitMapToEntries(traitSelected.affective),
+        psychomotor: traitMapToEntries(traitSelected.psychomotor),
       });
       setTraitFeedback("Traits saved.");
     } catch (saveError) {
@@ -6414,7 +6412,7 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
         <div className="panel-head">
           <div>
             <h3>Affective Traits &amp; Psychomotor Skills</h3>
-            <small>Flag which traits apply to a student this term - they print on the student's report card.</small>
+            <small>Add a figure/grade for whichever traits apply to a student this term - they print on the student's report card. Leave a trait blank to leave it off the report.</small>
           </div>
         </div>
         <div className="panel-form-grid">
@@ -6454,18 +6452,32 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
                 <div className="teacher-traits-col">
                   <h4>Affective Traits</h4>
                   {traitCatalog.affective.map((name) => (
-                    <label key={name} className="teacher-trait-checkbox">
-                      <input type="checkbox" checked={traitSelected.affective.includes(name)} onChange={() => toggleTrait("affective", name)} />
-                      {name}
+                    <label key={name} className="teacher-trait-row">
+                      <span>{name}</span>
+                      <input
+                        type="text"
+                        className="teacher-trait-rating-input"
+                        value={traitSelected.affective[name] || ""}
+                        onChange={(event) => setTraitRating("affective", name, event.target.value)}
+                        placeholder="e.g. 5, A, Good"
+                        maxLength={20}
+                      />
                     </label>
                   ))}
                 </div>
                 <div className="teacher-traits-col">
                   <h4>Psychomotor Skills</h4>
                   {traitCatalog.psychomotor.map((name) => (
-                    <label key={name} className="teacher-trait-checkbox">
-                      <input type="checkbox" checked={traitSelected.psychomotor.includes(name)} onChange={() => toggleTrait("psychomotor", name)} />
-                      {name}
+                    <label key={name} className="teacher-trait-row">
+                      <span>{name}</span>
+                      <input
+                        type="text"
+                        className="teacher-trait-rating-input"
+                        value={traitSelected.psychomotor[name] || ""}
+                        onChange={(event) => setTraitRating("psychomotor", name, event.target.value)}
+                        placeholder="e.g. 5, A, Good"
+                        maxLength={20}
+                      />
                     </label>
                   ))}
                 </div>

@@ -1216,6 +1216,26 @@ const tidyReportMark = (value) => {
   return Number.isInteger(number) ? String(number) : number.toFixed(2).replace(/\.?0+$/, "");
 };
 
+// StudentTraitRecord's wire shape, on both sides of the trait-rating UI
+// (teacher and admin panels in App.jsx / AdminScreens.jsx): the API's GET
+// `selected.affective/psychomotor` and the report card's
+// `affective_traits`/`psychomotor_skills` are each a list of
+// {name, rating}; the editing UI keeps them as a {name: rating} map instead,
+// since that's what a per-row input needs to look up its own value.
+export function traitSelectionToMap(selected) {
+  const toMap = (list) => Object.fromEntries((list || []).map((item) => [item.name, item.rating || ""]));
+  return { affective: toMap(selected?.affective), psychomotor: toMap(selected?.psychomotor) };
+}
+
+// Inverse of traitSelectionToMap for the save payload - a trait only counts
+// as selected once it has a non-blank rating typed in; clearing the box is
+// how a teacher un-flags a trait, there's no separate checkbox anymore.
+export function traitMapToEntries(map) {
+  return Object.entries(map || {})
+    .filter(([, rating]) => (rating || "").trim())
+    .map(([name, rating]) => ({ name, rating: rating.trim() }));
+}
+
 export function ReportCardSheet({ report, gradeScales = [], elementId }) {
   const brand = resolveSchoolBrand(report?.school);
   const student = report?.student || {};
@@ -1347,7 +1367,9 @@ export function ReportCardSheet({ report, gradeScales = [], elementId }) {
                 <h4>Affective Traits</h4>
                 <table className="report-traits-table">
                   <tbody>
-                    {report.affective_traits.map((name) => <tr key={name}><td>{name}</td></tr>)}
+                    {report.affective_traits.map((trait) => (
+                      <tr key={trait.name}><td>{trait.name}</td><td>{trait.rating}</td></tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -1357,7 +1379,9 @@ export function ReportCardSheet({ report, gradeScales = [], elementId }) {
                 <h4>Psychomotor Skills</h4>
                 <table className="report-traits-table">
                   <tbody>
-                    {report.psychomotor_skills.map((name) => <tr key={name}><td>{name}</td></tr>)}
+                    {report.psychomotor_skills.map((trait) => (
+                      <tr key={trait.name}><td>{trait.name}</td><td>{trait.rating}</td></tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

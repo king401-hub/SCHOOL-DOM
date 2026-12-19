@@ -41,6 +41,8 @@ import {
   describeReceiptOutcome,
   useCurrentTerm,
   writeStoredSession,
+  traitSelectionToMap,
+  traitMapToEntries,
 } from "./AppShared";
 import { TeacherExamBuilder, TheoryGradingPanel, ExamGroupBuilder, ClassMessageComposer } from "./TeacherExamPanels";
 import { TeacherResultsPanel } from "./App";
@@ -6506,7 +6508,7 @@ function AdminResultsScreen({
   const [searchError, setSearchError] = useState("");
   const [showSmsModal, setShowSmsModal] = useState(false);
   const [adminTraitCatalog, setAdminTraitCatalog] = useState({ affective: [], psychomotor: [] });
-  const [adminTraitSelected, setAdminTraitSelected] = useState({ affective: [], psychomotor: [] });
+  const [adminTraitSelected, setAdminTraitSelected] = useState({ affective: {}, psychomotor: {} });
   const [adminTraitLoading, setAdminTraitLoading] = useState(false);
   const [adminTraitSaving, setAdminTraitSaving] = useState(false);
   const [adminTraitFeedback, setAdminTraitFeedback] = useState("");
@@ -6678,7 +6680,7 @@ function AdminResultsScreen({
   useEffect(() => {
     if (!loadedStudentCode) {
       setAdminTraitCatalog({ affective: [], psychomotor: [] });
-      setAdminTraitSelected({ affective: [], psychomotor: [] });
+      setAdminTraitSelected({ affective: {}, psychomotor: {} });
       return undefined;
     }
     let cancelled = false;
@@ -6692,7 +6694,7 @@ function AdminResultsScreen({
         const result = await requestJson(session, "GET", `/api/app/results/traits/?${params.toString()}`);
         if (cancelled) return;
         setAdminTraitCatalog(result?.catalog || { affective: [], psychomotor: [] });
-        setAdminTraitSelected(result?.selected || { affective: [], psychomotor: [] });
+        setAdminTraitSelected(traitSelectionToMap(result?.selected));
       } catch (loadError) {
         if (!cancelled) setAdminTraitError(loadError.message || "Could not load traits.");
       } finally {
@@ -6702,12 +6704,8 @@ function AdminResultsScreen({
     return () => { cancelled = true; };
   }, [session, loadedStudentCode, singleReportTermId]);
 
-  const toggleAdminTrait = (category, name) => {
-    setAdminTraitSelected((prev) => {
-      const current = prev[category] || [];
-      const next = current.includes(name) ? current.filter((item) => item !== name) : [...current, name];
-      return { ...prev, [category]: next };
-    });
+  const setAdminTraitRating = (category, name, rating) => {
+    setAdminTraitSelected((prev) => ({ ...prev, [category]: { ...prev[category], [name]: rating } }));
   };
 
   const handleSaveAdminTraits = async () => {
@@ -6718,8 +6716,8 @@ function AdminResultsScreen({
     try {
       const payload = {
         student_id: loadedStudentCode,
-        affective: adminTraitSelected.affective,
-        psychomotor: adminTraitSelected.psychomotor,
+        affective: traitMapToEntries(adminTraitSelected.affective),
+        psychomotor: traitMapToEntries(adminTraitSelected.psychomotor),
       };
       if (singleReportTermId) payload.term_id = singleReportTermId;
       await requestJson(session, "POST", "/api/app/results/traits/save/", payload);
@@ -7057,7 +7055,7 @@ function AdminResultsScreen({
           <div className="panel-head">
             <div>
               <h3>Affective Traits &amp; Psychomotor Skills</h3>
-              <small>Flag which traits apply to {report.student?.name || "this student"} for this term - they print on the report card above.</small>
+              <small>Add a figure/grade for whichever traits apply to {report.student?.name || "this student"} for this term - they print on the report card above. Leave a trait blank to leave it off the report.</small>
             </div>
           </div>
           {adminTraitLoading ? (
@@ -7068,18 +7066,32 @@ function AdminResultsScreen({
                 <div className="teacher-traits-col">
                   <h4>Affective Traits</h4>
                   {adminTraitCatalog.affective.map((name) => (
-                    <label key={name} className="teacher-trait-checkbox">
-                      <input type="checkbox" checked={adminTraitSelected.affective.includes(name)} onChange={() => toggleAdminTrait("affective", name)} />
-                      {name}
+                    <label key={name} className="teacher-trait-row">
+                      <span>{name}</span>
+                      <input
+                        type="text"
+                        className="teacher-trait-rating-input"
+                        value={adminTraitSelected.affective[name] || ""}
+                        onChange={(event) => setAdminTraitRating("affective", name, event.target.value)}
+                        placeholder="e.g. 5, A, Good"
+                        maxLength={20}
+                      />
                     </label>
                   ))}
                 </div>
                 <div className="teacher-traits-col">
                   <h4>Psychomotor Skills</h4>
                   {adminTraitCatalog.psychomotor.map((name) => (
-                    <label key={name} className="teacher-trait-checkbox">
-                      <input type="checkbox" checked={adminTraitSelected.psychomotor.includes(name)} onChange={() => toggleAdminTrait("psychomotor", name)} />
-                      {name}
+                    <label key={name} className="teacher-trait-row">
+                      <span>{name}</span>
+                      <input
+                        type="text"
+                        className="teacher-trait-rating-input"
+                        value={adminTraitSelected.psychomotor[name] || ""}
+                        onChange={(event) => setAdminTraitRating("psychomotor", name, event.target.value)}
+                        placeholder="e.g. 5, A, Good"
+                        maxLength={20}
+                      />
                     </label>
                   ))}
                 </div>
