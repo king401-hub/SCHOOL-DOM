@@ -4286,6 +4286,7 @@ function LessonResourcePickerDialog({ open, session, onClose, onPick, itemLabel 
 }
 
 function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
+  const { t } = useTranslation();
   const [planning, setPlanning] = useState(null);
   const [notes, setNotes] = useState([]);
   const [form, setForm] = useState({ class_id: "", subject_id: "", week_number: 1, title: "", objectives: "", activities: "", resources: "", assessment: "", notes: "", status: "planned", attachment: null });
@@ -4296,8 +4297,8 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
   const [planTab, setPlanTab] = useState("plan");
   const [resourcePickerOpen, setResourcePickerOpen] = useState(false);
   const nonK12 = isNonK12School(session, planning);
-  const planningTitle = nonK12 ? "Course Outline & Notepad" : "Lesson Plans & Notepad";
-  const planningItemLabel = nonK12 ? "Course outline" : "Lesson plan";
+  const planningTitle = nonK12 ? t("Course Outline & Notepad") : t("Lesson Plans & Notepad");
+  const planningItemLabel = nonK12 ? t("Course outline") : t("Lesson plan");
 
   // A success message here (saved plan, applied NERDC template, saved note)
   // is a one-off confirmation, not a status the admin needs to keep reading -
@@ -4332,9 +4333,9 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
         subject_id: prev.subject_id || (subjects[0]?.id ? String(subjects[0].id) : ""),
       }));
     } catch (loadError) {
-      setError(loadError.message || "Could not load academic planning.");
+      setError(loadError.message || t("Could not load academic planning."));
     }
-  }, [session]);
+  }, [session, t]);
 
   useEffect(() => {
     if (session) {
@@ -4359,11 +4360,11 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
         subject_id: Number(form.subject_id),
         week_number: Number(form.week_number || 1),
       });
-      setFeedback(`Saved. Your ${planningItemLabel.toLowerCase()} is now part of this term's plan.`);
+      setFeedback(t("Saved. Your {{item}} is now part of this term's plan.", { item: planningItemLabel.toLowerCase() }));
       setForm((prev) => ({ ...prev, title: "", objectives: "", activities: "", resources: "", assessment: "", notes: "", attachment: null }));
       await loadPlanning(form.class_id, form.subject_id);
     } catch (saveError) {
-      setError(saveError.message || `Could not save ${planningItemLabel.toLowerCase()}.`);
+      setError(saveError.message || t("Could not save {{item}}.", { item: planningItemLabel.toLowerCase() }));
     }
   };
 
@@ -4386,8 +4387,8 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
     setResourcePickerOpen(false);
     setFeedback(
       matchedSubject || !resource.subject
-        ? `Applied "${resource.title}" from the NERDC Scheme of Work. Review it below, then attach your own file if you have one.`
-        : `Applied "${resource.title}" from the NERDC Scheme of Work. Your school doesn't have a "${resource.subject}" subject set up, so the subject field was left as-is - check it before saving.`
+        ? t("Applied \"{{title}}\" from the NERDC Scheme of Work. Review it below, then attach your own file if you have one.", { title: resource.title })
+        : t("Applied \"{{title}}\" from the NERDC Scheme of Work. Your school doesn't have a \"{{subject}}\" subject set up, so the subject field was left as-is - check it before saving.", { title: resource.title, subject: resource.subject })
     );
   };
 
@@ -4397,11 +4398,11 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
     setError("");
     try {
       await requestJson(session, "POST", "/api/app/academic/notes/", noteForm);
-      setFeedback("Note saved to your notepad.");
+      setFeedback(t("Note saved to your notepad."));
       setNoteForm({ title: "Quick note", body: "", pinned: false });
       await loadPlanning();
     } catch (saveError) {
-      setError(saveError.message || "Could not save note.");
+      setError(saveError.message || t("Could not save note."));
     }
   };
 
@@ -4414,35 +4415,35 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
       {standalone ? (
         <header className="academic-page-hero">
           <div>
-            <p className="quiz-kicker">Teacher workspace</p>
+            <p className="quiz-kicker">{t("Teacher workspace")}</p>
             <h1>{planningTitle}</h1>
-            <p>{nonK12 ? "Create course outlines and keep quick academic notes." : "Create weekly scheme-of-work plans and keep quick academic notes."}</p>
+            <p>{nonK12 ? t("Create course outlines and keep quick academic notes.") : t("Create weekly scheme-of-work plans and keep quick academic notes.")}</p>
           </div>
           <button type="button" className="pill-button ghost" onClick={() => onNavigate?.("/dashboard")}>
-            Back to dashboard
+            {t("Back to dashboard")}
           </button>
         </header>
       ) : null}
     <article className="app-panel academic-planning-panel">
       <div className="panel-head">
         <div>
-          <h3>{nonK12 ? "Your course plan" : "Your term plan"}</h3>
-          <small>{planning?.active_term?.name || "Active term"} · {planning?.active_year?.name || "Academic year"}</small>
+          <h3>{nonK12 ? t("Your course plan") : t("Your term plan")}</h3>
+          <small>{planning?.active_term?.name || t("Active term")} · {planning?.active_year?.name || t("Academic year")}</small>
         </div>
         {/* latest_week is the newest week that has a saved plan; "Week 0" read
             like the current week of term when nothing had been planned yet. */}
         <span className="pill">
-          {planning?.progress?.latest_week ? `Planned up to week ${planning.progress.latest_week}` : "Nothing planned yet"}
+          {planning?.progress?.latest_week ? t("Planned up to week {{week}}", { week: planning.progress.latest_week }) : t("Nothing planned yet")}
         </span>
       </div>
       {error ? <p className="form-feedback error">{error}</p> : null}
       {feedback ? <p className="form-feedback success">{feedback}</p> : null}
       <div className="segmented-control ts-planning-tabs" role="group" aria-label="What would you like to write?">
         <button type="button" className={planTab === "plan" ? "active" : ""} aria-pressed={planTab === "plan"} onClick={() => setPlanTab("plan")}>
-          New {planningItemLabel.toLowerCase()}
+          {t("New {{item}}", { item: planningItemLabel.toLowerCase() })}
         </button>
         <button type="button" className={planTab === "notes" ? "active" : ""} aria-pressed={planTab === "notes"} onClick={() => setPlanTab("notes")}>
-          Notepad
+          {t("Notepad")}
         </button>
       </div>
       <div className="academic-planning-grid">
@@ -4450,12 +4451,12 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
         <form className="panel-form" onSubmit={handlePlanSubmit}>
           <div className="panel-form-actions">
             <button type="button" className="pill-button ghost" onClick={() => setResourcePickerOpen(true)}>
-              NERDC Scheme of Work
+              {t("NERDC Scheme of Work")}
             </button>
           </div>
           <div className="panel-form-grid">
             <label className="panel-field">
-              Class
+              {t("Class")}
               <select
                 value={form.class_id}
                 onChange={(event) => {
@@ -4469,7 +4470,7 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
               </select>
             </label>
             <label className="panel-field">
-              Subject
+              {t("Subject")}
               <select
                 value={form.subject_id}
                 onChange={(event) => {
@@ -4483,51 +4484,51 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
               </select>
             </label>
             <label className="panel-field">
-              Week
+              {t("Week")}
               <input type="number" min="1" max="20" value={form.week_number} onChange={(event) => setForm((prev) => ({ ...prev, week_number: event.target.value }))} />
             </label>
             <label className="panel-field">
-              Status
+              {t("Status")}
               <select value={form.status} onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value }))}>
-                <option value="planned">Planned</option>
-                <option value="completed">Completed</option>
-                <option value="draft">Draft</option>
+                <option value="planned">{t("Planned")}</option>
+                <option value="completed">{t("Completed")}</option>
+                <option value="draft">{t("Draft")}</option>
               </select>
             </label>
             <label className="panel-field full">
-              {nonK12 ? "Course topic / outline" : "Topic / Scheme of work"}
+              {nonK12 ? t("Course topic / outline") : t("Topic / Scheme of work")}
               <input value={form.title} onChange={(event) => setForm((prev) => ({ ...prev, title: event.target.value }))} required />
             </label>
             <label className="panel-field full">
-              Objectives
+              {t("Objectives")}
               <FormattedTextarea value={form.objectives} onChange={(event) => setForm((prev) => ({ ...prev, objectives: event.target.value }))} rows={2} />
             </label>
             <label className="panel-field full">
-              Activities
+              {t("Activities")}
               <FormattedTextarea value={form.activities} onChange={(event) => setForm((prev) => ({ ...prev, activities: event.target.value }))} rows={2} />
             </label>
             <label className="panel-field full">
-              Resources
+              {t("Resources")}
               <FormattedTextarea value={form.resources} onChange={(event) => setForm((prev) => ({ ...prev, resources: event.target.value }))} rows={2} />
             </label>
             <label className="panel-field full">
-              Assessment
+              {t("Assessment")}
               <FormattedTextarea value={form.assessment} onChange={(event) => setForm((prev) => ({ ...prev, assessment: event.target.value }))} rows={2} />
             </label>
             <label className="panel-field full">
-              Import a file (optional)
+              {t("Import a file (optional)")}
               <input
                 type="file"
                 onChange={(event) => setForm((prev) => ({ ...prev, attachment: event.target.files?.[0] || null }))}
               />
               <span className="field-note">
-                {form.attachment ? `Selected: ${form.attachment.name}` : `Attach a document (e.g. a scheme-of-work PDF or Word file) for this week's ${planningItemLabel.toLowerCase()}.`}
+                {form.attachment ? t("Selected: {{name}}", { name: form.attachment.name }) : t("Attach a document (e.g. a scheme-of-work PDF or Word file) for this week's {{item}}.", { item: planningItemLabel.toLowerCase() })}
               </span>
             </label>
           </div>
           {planning?.students?.length ? (
             <div className="scheme-plan-section">
-              <h5>Students taking this subject ({planning.students.length})</h5>
+              <h5>{t("Students taking this subject")} ({planning.students.length})</h5>
               <div className="academic-planning-roster">
                 {planning.students.map((student) => (
                   <span key={student.id} className="pill">{student.name}</span>
@@ -4535,7 +4536,7 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
               </div>
             </div>
           ) : null}
-          <div className="panel-form-actions"><button type="submit">Save {planningItemLabel.toLowerCase()}</button></div>
+          <div className="panel-form-actions"><button type="submit">{t("Save {{item}}", { item: planningItemLabel.toLowerCase() })}</button></div>
         </form>
         ) : (
         <form className="notepad-shell" onSubmit={handleNoteSubmit}>
@@ -4543,65 +4544,65 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
             <NotepadEditor
               value={noteForm.body}
               onChange={(event) => setNoteForm((prev) => ({ ...prev, body: event.target.value }))}
-              placeholder="Write lesson ideas, objectives, reminders or quick academic notes..."
+              placeholder={t("Write lesson ideas, objectives, reminders or quick academic notes...")}
             />
           </div>
           <aside className="notepad-settings-col">
-            <p className="notepad-settings-title">Note Settings</p>
+            <p className="notepad-settings-title">{t("Note Settings")}</p>
             <div className="notepad-settings-body">
               <label className="notepad-field">
-                <span>Title</span>
+                <span>{t("Title")}</span>
                 <input
                   value={noteForm.title}
                   onChange={(event) => setNoteForm((prev) => ({ ...prev, title: event.target.value }))}
-                  placeholder="Enter note title"
+                  placeholder={t("Enter note title")}
                 />
               </label>
               <label className="notepad-field">
-                <span>Subject</span>
+                <span>{t("Subject")}</span>
                 <select
                   value={noteForm.subject_id || ""}
                   onChange={(event) => setNoteForm((prev) => ({ ...prev, subject_id: event.target.value }))}
                 >
-                  <option value="">Select subject</option>
+                  <option value="">{t("Select subject")}</option>
                   {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </label>
               <label className="notepad-field">
-                <span>Tags</span>
+                <span>{t("Tags")}</span>
                 <input
                   value={noteForm.tags || ""}
                   onChange={(event) => setNoteForm((prev) => ({ ...prev, tags: event.target.value }))}
-                  placeholder="Add tags..."
+                  placeholder={t("Add tags...")}
                 />
               </label>
               <label className="notepad-toggle-row">
-                <span>Pin note</span>
+                <span>{t("Pin note")}</span>
                 <button
                   type="button"
                   className={`notepad-toggle${noteForm.pinned ? " active" : ""}`}
                   onClick={() => setNoteForm((prev) => ({ ...prev, pinned: !prev.pinned }))}
                   aria-pressed={noteForm.pinned}
-                  aria-label="Pin note"
+                  aria-label={t("Pin note")}
                 >
                   <span className="notepad-toggle-thumb" />
                 </button>
               </label>
               <label className="notepad-field">
-                <span>Status</span>
+                <span>{t("Status")}</span>
                 <select
                   value={noteForm.status || "draft"}
                   onChange={(event) => setNoteForm((prev) => ({ ...prev, status: event.target.value }))}
                 >
-                  <option value="draft">Draft</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="completed">Completed</option>
+                  <option value="draft">{t("Draft")}</option>
+                  <option value="in_progress">{t("In Progress")}</option>
+                  <option value="completed">{t("Completed")}</option>
                 </select>
               </label>
             </div>
             <button type="submit" className="notepad-save-btn">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22 11 13 2 9l20-7z"/></svg>
-              Save note
+              {t("Save note")}
             </button>
           </aside>
         </form>
@@ -4609,28 +4610,28 @@ function TeacherPlanningPanel({ session, onNavigate, standalone = false }) {
       </div>
       <section className="ts-saved" aria-label="Saved plans and notes">
         <div className="ts-saved__head">
-          <h4>Saved this term</h4>
+          <h4>{t("Saved this term")}</h4>
           <small>{pluralize(plans.length, planningItemLabel.toLowerCase())} · {pluralize(notes.length, "note")}</small>
         </div>
         {plans.length === 0 && notes.length === 0 ? (
-          <p className="panel-empty">Nothing saved yet. Your {planningItemLabel.toLowerCase()}s and notes will line up here as you write them.</p>
+          <p className="panel-empty">{t("Nothing saved yet. Your {{item}}s and notes will line up here as you write them.", { item: planningItemLabel.toLowerCase() })}</p>
         ) : (
           <div className="scheme-subject-grid">
             {plans.map((plan) => (
               <article key={plan.id} className="scheme-subject-card ts-plancard" data-tone={toneIndex(plan.subject)}>
                 <button type="button" className="scheme-plan-card-button" onClick={() => setSelectedPlan(plan)}>
-                  <span className="ts-plancard__week">Week {plan.week_number}</span>
+                  <span className="ts-plancard__week">{t("Week")} {plan.week_number}</span>
                   <h4>{plan.title}{plan.attachment_url ? " 📎" : ""}</h4>
                   <p>{[plan.subject, plan.class_name].filter(Boolean).join(" · ")}</p>
-                  <small className={`pill status-${plan.status === "completed" ? "present" : plan.status === "draft" ? "draft" : "processing"}`}>{plan.status}</small>
+                  <small className={`pill status-${plan.status === "completed" ? "present" : plan.status === "draft" ? "draft" : "processing"}`}>{t(plan.status)}</small>
                 </button>
               </article>
             ))}
             {notes.slice(0, 6).map((note) => (
               <article key={note.id} className="scheme-subject-card note-card ts-plancard" data-tone="3">
-                <span className="ts-plancard__week">{note.pinned ? "Pinned note" : "Note"}</span>
+                <span className="ts-plancard__week">{note.pinned ? t("Pinned note") : t("Note")}</span>
                 <h4>{note.title}</h4>
-                <p><RichQuizText text={note.body || "No note content."} /></p>
+                <p><RichQuizText text={note.body || t("No note content.")} /></p>
               </article>
             ))}
           </div>
