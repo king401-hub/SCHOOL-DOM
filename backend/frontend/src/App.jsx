@@ -491,6 +491,7 @@ function shortDate(value) {
 
 // A coloured status chip for HR rows (approved / pending / rejected ...).
 function StatusChip({ status }) {
+  const { t } = useTranslation();
   const value = String(status || "").toLowerCase();
   const tone = ["approved", "paid", "present", "completed"].includes(value)
     ? "approved"
@@ -499,10 +500,11 @@ function StatusChip({ status }) {
       : ["rejected", "absent", "declined", "cancelled"].includes(value)
         ? "rejected"
         : "unknown";
-  return <span className={`pill status-${tone} ts-statuschip`}>{value ? value.replace(/_/g, " ") : "—"}</span>;
+  return <span className={`pill status-${tone} ts-statuschip`}>{value ? t(value.replace(/_/g, " ")) : "—"}</span>;
 }
 
-function RecordList({ title, rows = [], render, onSelect, emptyText = "No records found." }) {
+function RecordList({ title, rows = [], render, onSelect, emptyText }) {
+  const { t } = useTranslation();
   return (
     <article className="app-panel">
       <h3>{title}</h3>
@@ -521,7 +523,7 @@ function RecordList({ title, rows = [], render, onSelect, emptyText = "No record
           ))}
         </ul>
       ) : (
-        <p className="panel-empty">{emptyText}</p>
+        <p className="panel-empty">{emptyText || t("No records found.")}</p>
       )}
     </article>
   );
@@ -4021,9 +4023,10 @@ function formatSchoolActivityWhen(activity) {
   return "";
 }
 
-function SchoolActivitiesList({ activities, emptyMessage = "No upcoming school activities yet." }) {
+function SchoolActivitiesList({ activities, emptyMessage }) {
+  const { t } = useTranslation();
   if (!activities.length) {
-    return <p className="school-activity-empty">{emptyMessage}</p>;
+    return <p className="school-activity-empty">{emptyMessage || t("No upcoming school activities yet.")}</p>;
   }
   return (
     <ul className="school-activity-list">
@@ -4726,6 +4729,7 @@ function EmploymentLetterPreview({ letter }) {
 }
 
 function StaffSchoolActivitiesPage({ session, onNavigate }) {
+  const { t } = useTranslation();
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -4737,11 +4741,11 @@ function StaffSchoolActivitiesPage({ session, onNavigate }) {
       const result = await requestJson(session, "GET", "/api/app/timetables/");
       setActivities(result?.school_activities || []);
     } catch (loadError) {
-      setError(loadError.message || "Could not load school activities.");
+      setError(loadError.message || t("Could not load school activities."));
     } finally {
       setLoading(false);
     }
-  }, [session]);
+  }, [session, t]);
 
   useEffect(() => {
     if (session) loadActivities();
@@ -4751,13 +4755,13 @@ function StaffSchoolActivitiesPage({ session, onNavigate }) {
     <section className="quiz-layout personal-quiz-layout">
       <header className="quiz-hero personal-quiz-hero">
         <div>
-          <p className="quiz-kicker">School activities</p>
-          <h1>Upcoming school activities</h1>
-          <p>Events and activities set by your school administrator, visible to every staff member.</p>
+          <p className="quiz-kicker">{t("School activities")}</p>
+          <h1>{t("Upcoming school activities")}</h1>
+          <p>{t("Events and activities set by your school administrator, visible to every staff member.")}</p>
         </div>
         <div className="quiz-actions">
           <button type="button" className="pill-button ghost" onClick={() => onNavigate?.("/dashboard")}>
-            Back to dashboard
+            {t("Back to dashboard")}
           </button>
         </div>
       </header>
@@ -4833,9 +4837,9 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
 
   useEffect(() => {
     if (!initialData && session) {
-      loadSelfService().catch((loadError) => setError(loadError.message || "Could not load staff requests."));
+      loadSelfService().catch((loadError) => setError(loadError.message || t("Could not load staff requests.")));
     }
-  }, [initialData, loadSelfService, session]);
+  }, [initialData, loadSelfService, session, t]);
 
   // The inbox is optional (the teacher's HR page leaves it out - teachers have
   // Messages of their own), so don't fetch or poll for it when it isn't shown.
@@ -4860,7 +4864,7 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
       await new Promise((resolve) => requestAnimationFrame(resolve));
       openPrintableDocument("employment-letter-preview", `${result?.staff?.name || "Employment"} - Employment Letter`);
     } catch (letterError) {
-      setError(letterError.message || "Could not generate employment letter.");
+      setError(letterError.message || t("Could not generate employment letter."));
     } finally {
       setLetterBusy(false);
     }
@@ -4872,12 +4876,12 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
     setError("");
     try {
       const result = await action();
-      setFeedback(result?.message || "Request sent.");
+      setFeedback(result?.message || t("Request sent."));
       reset?.();
       await loadSelfService();
       await onRefresh?.();
     } catch (actionError) {
-      setError(actionError.message || "Could not send request.");
+      setError(actionError.message || t("Could not send request."));
     } finally {
       setBusy("");
     }
@@ -4955,16 +4959,16 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
     <section className={`screen-grid ${standalone ? "staff-self-service-page" : ""}`}>
       {standalone ? (
         <div className="screen-hero">
-          <h2>Staff Self-Service</h2>
-          <p>Request leave, request salary advances, review attendance history, and message your school team.</p>
+          <h2>{t("Staff Self-Service")}</h2>
+          <p>{t("Request leave, request salary advances, review attendance history, and message your school team.")}</p>
         </div>
       ) : null}
 
       <section className="metric-grid staff-metric-grid">
-        <MetricCard label="Staff ID" value={staff.staff_code || "-"} trend={staff.role && !/^not specified$/i.test(String(staff.role).trim()) ? staff.role : "Staff profile"} icon="id" tone="blue" />
-        <MetricCard label="Salary Balance" value={formatMoney(staff.salary_balance)} trend="Current HR balance" icon="money" tone="emerald" />
-        <MetricCard label="Pending Leave" value={snapshot?.summary?.pending_leaves ?? 0} trend="Awaiting review" icon="calendar" tone="amber" />
-        <MetricCard label="Pending Advances" value={snapshot?.summary?.pending_advances ?? 0} trend="Awaiting review" icon="requests" tone="rose" />
+        <MetricCard label={t("Staff ID")} value={staff.staff_code || "-"} trend={staff.role && !/^not specified$/i.test(String(staff.role).trim()) ? staff.role : t("Staff profile")} icon="id" tone="blue" />
+        <MetricCard label={t("Salary Balance")} value={formatMoney(staff.salary_balance)} trend={t("Current HR balance")} icon="money" tone="emerald" />
+        <MetricCard label={t("Pending Leave")} value={snapshot?.summary?.pending_leaves ?? 0} trend={t("Awaiting review")} icon="calendar" tone="amber" />
+        <MetricCard label={t("Pending Advances")} value={snapshot?.summary?.pending_advances ?? 0} trend={t("Awaiting review")} icon="requests" tone="rose" />
       </section>
 
       {(feedback || error) ? (
@@ -4977,20 +4981,20 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
       <article className="app-panel">
         <div className="panel-head panel-head-wrap">
           <div>
-            <h3>My staff profile</h3>
-            <small>Keep your biodata and documents current, or download your employment letter.</small>
+            <h3>{t("My staff profile")}</h3>
+            <small>{t("Keep your biodata and documents current, or download your employment letter.")}</small>
           </div>
           <div className="panel-head-actions">
             {onNavigate ? (
               <button type="button" className="table-action" onClick={() => onNavigate("/school-activities")}>
-                School calendar
+                {t("School calendar")}
               </button>
             ) : null}
             <button type="button" className="table-action" onClick={handleDownloadEmploymentLetter} disabled={letterBusy}>
-              {letterBusy ? <><Spinner size={12} /> Preparing…</> : "Employment letter"}
+              {letterBusy ? <><Spinner size={12} /> {t("Preparing…")}</> : t("Employment letter")}
             </button>
             <button type="button" className="table-action" onClick={() => setProfileOpen(true)}>
-              Edit my details
+              {t("Edit my details")}
             </button>
           </div>
         </div>
@@ -5006,75 +5010,75 @@ function StaffSelfServicePanel({ session, initialData = null, standalone = false
           await onRefresh?.();
         }}
         fallbackProfile={staff}
-        title="Staff profile"
-        subtitle="Editable biodata"
+        title={t("Staff profile")}
+        subtitle={t("Editable biodata")}
       />
 
       <section className="panel-grid">
         <article className="app-panel">
-          <div className="panel-head"><div><h3>Ask for leave</h3><small>HR reviews it and you'll see the decision below.</small></div></div>
+          <div className="panel-head"><div><h3>{t("Ask for leave")}</h3><small>{t("HR reviews it and you'll see the decision below.")}</small></div></div>
           <form className="panel-form" onSubmit={handleLeaveSubmit}>
             <div className="panel-form-grid">
               <label className="panel-field full">
-                Type of leave
+                {t("Type of leave")}
                 <select value={leaveForm.leave_type} onChange={(event) => setLeaveForm((prev) => ({ ...prev, leave_type: event.target.value }))}>
                   {["Annual", "Sick", "Casual", "Maternity", "Paternity", "Study", "Compassionate", "Unpaid", "Other"].map((option) => (
-                    <option key={option} value={option}>{option}</option>
+                    <option key={option} value={option}>{t(option)}</option>
                   ))}
                   {leaveForm.leave_type && !["Annual", "Sick", "Casual", "Maternity", "Paternity", "Study", "Compassionate", "Unpaid", "Other"].includes(leaveForm.leave_type) ? (
                     <option value={leaveForm.leave_type}>{leaveForm.leave_type}</option>
                   ) : null}
                 </select>
               </label>
-              <label className="panel-field">First day<input type="date" value={leaveForm.start_date} onChange={(event) => setLeaveForm((prev) => ({ ...prev, start_date: event.target.value }))} required /></label>
-              <label className="panel-field">Last day<input type="date" value={leaveForm.end_date} min={leaveForm.start_date || undefined} onChange={(event) => setLeaveForm((prev) => ({ ...prev, end_date: event.target.value }))} required /></label>
-              <label className="panel-field full">Reason <textarea value={leaveForm.reason} onChange={(event) => setLeaveForm((prev) => ({ ...prev, reason: event.target.value }))} rows="3" placeholder="A short note helps HR decide faster" /></label>
+              <label className="panel-field">{t("First day")}<input type="date" value={leaveForm.start_date} onChange={(event) => setLeaveForm((prev) => ({ ...prev, start_date: event.target.value }))} required /></label>
+              <label className="panel-field">{t("Last day")}<input type="date" value={leaveForm.end_date} min={leaveForm.start_date || undefined} onChange={(event) => setLeaveForm((prev) => ({ ...prev, end_date: event.target.value }))} required /></label>
+              <label className="panel-field full">{t("Reason")} <textarea value={leaveForm.reason} onChange={(event) => setLeaveForm((prev) => ({ ...prev, reason: event.target.value }))} rows="3" placeholder={t("A short note helps HR decide faster")} /></label>
             </div>
-            <div className="panel-form-actions"><button type="submit" disabled={busy === "leave"}>{busy === "leave" ? <><Spinner size={12} /> Sending…</> : "Send leave request"}</button></div>
+            <div className="panel-form-actions"><button type="submit" disabled={busy === "leave"}>{busy === "leave" ? <><Spinner size={12} /> {t("Sending…")}</> : t("Send leave request")}</button></div>
           </form>
         </article>
 
         <article className="app-panel">
-          <div className="panel-head"><div><h3>Ask for a salary advance</h3><small>It stays pending until HR approves it.</small></div></div>
+          <div className="panel-head"><div><h3>{t("Ask for a salary advance")}</h3><small>{t("It stays pending until HR approves it.")}</small></div></div>
           <form className="panel-form" onSubmit={handleAdvanceSubmit}>
             <div className="panel-form-grid">
-              <label className="panel-field full">Amount ({NAIRA_SYMBOL})<input type="number" min="1" step="0.01" inputMode="decimal" placeholder="e.g. 20000" value={advanceForm.amount} onChange={(event) => setAdvanceForm((prev) => ({ ...prev, amount: event.target.value }))} required /></label>
-              <label className="panel-field full">Reason <textarea value={advanceForm.reason} onChange={(event) => setAdvanceForm((prev) => ({ ...prev, reason: event.target.value }))} rows="3" placeholder="Tell HR what it's for" /></label>
+              <label className="panel-field full">{t("Amount ({{currency}})", { currency: NAIRA_SYMBOL })}<input type="number" min="1" step="0.01" inputMode="decimal" placeholder="e.g. 20000" value={advanceForm.amount} onChange={(event) => setAdvanceForm((prev) => ({ ...prev, amount: event.target.value }))} required /></label>
+              <label className="panel-field full">{t("Reason")} <textarea value={advanceForm.reason} onChange={(event) => setAdvanceForm((prev) => ({ ...prev, reason: event.target.value }))} rows="3" placeholder={t("Tell HR what it's for")} /></label>
             </div>
-            <div className="panel-form-actions"><button type="submit" disabled={busy === "advance"}>{busy === "advance" ? <><Spinner size={12} /> Sending…</> : "Send advance request"}</button></div>
+            <div className="panel-form-actions"><button type="submit" disabled={busy === "advance"}>{busy === "advance" ? <><Spinner size={12} /> {t("Sending…")}</> : t("Send advance request")}</button></div>
           </form>
         </article>
       </section>
 
       <section className="panel-grid ts-recgrid">
         <RecordList
-          title="Leave history"
+          title={t("Leave history")}
           rows={leaves.slice(0, 8)}
-          emptyText="You haven't asked for any leave yet."
+          emptyText={t("You haven't asked for any leave yet.")}
           render={(item) => (
-            <span className="ts-rec"><b>{item.leave_type}</b><small>{shortDate(item.start_date)} – {shortDate(item.end_date)}</small><StatusChip status={item.status} /></span>
+            <span className="ts-rec"><b>{t(item.leave_type)}</b><small>{shortDate(item.start_date)} – {shortDate(item.end_date)}</small><StatusChip status={item.status} /></span>
           )}
         />
         <RecordList
-          title="Salary advance history"
+          title={t("Salary advance history")}
           rows={advances.slice(0, 8)}
-          emptyText="No advance requests yet."
+          emptyText={t("No advance requests yet.")}
           render={(item) => (
-            <span className="ts-rec"><b>{formatMoney(item.amount)}</b><small>Asked on {shortDate(item.request_date)}</small><StatusChip status={item.status} /></span>
+            <span className="ts-rec"><b>{formatMoney(item.amount)}</b><small>{t("Asked on {{date}}", { date: shortDate(item.request_date) })}</small><StatusChip status={item.status} /></span>
           )}
         />
         <RecordList
-          title="Payroll history"
+          title={t("Payroll history")}
           rows={payroll.slice(0, 8)}
-          emptyText="Your payslips will appear here once payroll runs."
+          emptyText={t("Your payslips will appear here once payroll runs.")}
           render={(item) => (
-            <span className="ts-rec"><b>{item.period}</b><small>Net {formatMoney(item.net_salary)}</small><StatusChip status={item.status} /></span>
+            <span className="ts-rec"><b>{item.period}</b><small>{t("Net {{amount}}", { amount: formatMoney(item.net_salary) })}</small><StatusChip status={item.status} /></span>
           )}
         />
         <RecordList
-          title="Attendance history"
+          title={t("Attendance history")}
           rows={attendance.slice(0, 8)}
-          emptyText="No attendance recorded for you yet."
+          emptyText={t("No attendance recorded for you yet.")}
           render={(item) => (
             <span className="ts-rec"><b>{shortDate(item.date)}</b><small>{new Date(`${String(item.date || "").slice(0, 10)}T00:00:00`).toLocaleDateString(undefined, { weekday: "long" })}</small><StatusChip status={item.status} /></span>
           )}
