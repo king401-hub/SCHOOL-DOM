@@ -6458,7 +6458,7 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
               {traitTermName ? (
                 <p className="field-note">Term: {traitTermName}</p>
               ) : (
-                <p className="form-feedback error">No active term is set for your school - ask an admin to set one in School Settings first.</p>
+                <p className="form-feedback error">No term has been set up for your school - ask an admin to set one in School Settings first.</p>
               )}
               <div className="teacher-traits-grid">
                 <div className="teacher-traits-col">

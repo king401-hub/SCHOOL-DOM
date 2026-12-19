@@ -9206,6 +9206,29 @@ class StudentTraitRecordTests(TestCase):
         self.assertEqual(response.data["selected"], {"affective": [], "psychomotor": []})
         self.assertEqual(response.data["term"]["id"], self.term.id)
 
+    def test_falls_back_to_the_latest_term_when_none_is_currently_active(self):
+        # A term ending and the next one not being configured yet (an
+        # unresolved TermTransitionState) shouldn't block finishing up
+        # trait entries for the term that just ended.
+        self.term.is_active = False
+        self.term.save(update_fields=["is_active"])
+        self.client.force_authenticate(user=self.teacher_user)
+
+        save_response = self.client.post(
+            "/api/app/results/traits/save/",
+            {"student_id": self.student.student_id, "affective": [], "psychomotor": [{"name": "Calligraphy & Script Legibility", "rating": "A"}]},
+            format="json",
+        )
+        self.assertEqual(save_response.status_code, 200, save_response.data)
+
+        read_response = self.client.get(f"/api/app/results/traits/?student_id={self.student.student_id}")
+        self.assertEqual(read_response.status_code, 200)
+        self.assertEqual(read_response.data["term"]["id"], self.term.id)
+        self.assertEqual(
+            read_response.data["selected"]["psychomotor"],
+            [{"name": "Calligraphy & Script Legibility", "rating": "A"}],
+        )
+
     def test_teacher_can_save_and_read_back_traits_for_an_assigned_class(self):
         self.client.force_authenticate(user=self.teacher_user)
         save_response = self.client.post(

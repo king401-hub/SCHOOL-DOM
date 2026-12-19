@@ -543,6 +543,16 @@ def _active_term(user):
     return _scope_to_user_tenant(Term.objects.select_related("academic_year"), user).filter(is_active=True).order_by("-start_date").first()
 
 
+def _active_or_latest_term(user):
+    """Like _active_term, but when no term is currently flagged active - a
+    term just ended and the next one hasn't been configured yet (see
+    TermTransitionState.next_term_missing) - falls back to the most recently
+    ended term instead of blocking. Finishing up a trait/result entry for a
+    term that just ended is routine, not an error state; only a school with
+    no term on record at all should actually be told to set one up."""
+    return _active_term(user) or _scope_to_user_tenant(Term.objects.select_related("academic_year"), user).order_by("-end_date").first()
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def current_term(request):
@@ -15173,7 +15183,7 @@ def student_trait_selection(request):
     if term_id:
         term = get_object_or_404(_scope_to_user_tenant(Term.objects.all(), user), id=term_id)
     else:
-        term = _active_term(user)
+        term = _active_or_latest_term(user)
 
     trait_qs = StudentTraitRecord.objects.filter(student=student_profile, term=term) if term else StudentTraitRecord.objects.none()
     ratings_by_name = dict(trait_qs.values_list("trait_name", "rating"))
@@ -15219,9 +15229,9 @@ def save_student_trait_selection(request):
     if term_id:
         term = get_object_or_404(_scope_to_user_tenant(Term.objects.all(), user), id=term_id)
     else:
-        term = _active_term(user)
+        term = _active_or_latest_term(user)
     if not term:
-        return Response({"success": False, "message": "No active term is set for your school yet - set one in School Settings first."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"success": False, "message": "No term has been set up for your school yet - set one in School Settings first."}, status=status.HTTP_400_BAD_REQUEST)
 
     raw_affective = request.data.get("affective") or []
     raw_psychomotor = request.data.get("psychomotor") or []
