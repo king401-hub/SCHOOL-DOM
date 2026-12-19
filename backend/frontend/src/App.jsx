@@ -6515,6 +6515,7 @@ function TeacherWorkspace({
   onNavigate,
   onSignOut,
 }) {
+  const { t } = useTranslation();
   const [activeTab, setActiveTabState] = useState(() => {
     try {
       return localStorage.getItem(TEACHER_TAB_STORAGE_KEY) || "overview";
@@ -6759,9 +6760,9 @@ function TeacherWorkspace({
       return (
         <section className="screen-grid">
           <PageHeader
-            eyebrow="Assessment"
-            title="My exams"
-            subtitle="Everything you've set: drafts, live exams and past ones. Open any of them to review or edit its setup."
+            eyebrow={t("Assessment")}
+            title={t("My exams")}
+            subtitle={t("Everything you've set: drafts, live exams and past ones. Open any of them to review or edit its setup.")}
             icon={FileCheck}
             tone="violet"
           />
@@ -6785,9 +6786,9 @@ function TeacherWorkspace({
       return (
         <section className="screen-grid">
           <PageHeader
-            eyebrow="Classroom"
-            title={nonK12 ? "Course outlines & notes" : "Lesson plans & notes"}
-            subtitle={nonK12 ? "Map out your courses week by week, and keep quick notes close by." : "Plan the weeks ahead and capture ideas before they slip away."}
+            eyebrow={t("Classroom")}
+            title={nonK12 ? t("Course outlines & notes") : t("Lesson plans & notes")}
+            subtitle={nonK12 ? t("Map out your courses week by week, and keep quick notes close by.") : t("Plan the weeks ahead and capture ideas before they slip away.")}
             icon={BookOpen}
             tone="sky"
           />
@@ -6802,16 +6803,16 @@ function TeacherWorkspace({
       return (
         <section className="screen-grid">
           <PageHeader
-            eyebrow="Classroom"
-            title="Messages"
-            subtitle="Write to a whole class in one go, and keep up with everything your school has sent you."
+            eyebrow={t("Classroom")}
+            title={t("Messages")}
+            subtitle={t("Write to a whole class in one go, and keep up with everything your school has sent you.")}
             icon={MessageCircle}
             tone="rose"
           />
           <div className="workspace-inbox">
             <ClassMessageComposer classOptions={classOptions} onSend={onClassMessageSend} />
             <MessageInboxPanel
-              title="Inbox"
+              title={t("Inbox")}
               messages={inbox}
               recipientOptions={recipientOptions}
               sessionScope={`${session?.school?.id || session?.school?.school_code || data?.school?.id || data?.school?.school_code || "school"}:${session?.user?.id || session?.user?.email || "user"}`}
@@ -6844,9 +6845,9 @@ function TeacherWorkspace({
       return (
         <section className="screen-grid">
           <PageHeader
-            eyebrow="Assessment"
-            title="Quick quizzes"
-            subtitle="Short checks you can write in a few minutes, publish to your students and track."
+            eyebrow={t("Assessment")}
+            title={t("Quick quizzes")}
+            subtitle={t("Short checks you can write in a few minutes, publish to your students and track.")}
             icon={ClipboardList}
             tone="rose"
           />
@@ -6858,9 +6859,9 @@ function TeacherWorkspace({
       return (
         <section className="screen-grid">
           <PageHeader
-            eyebrow="Assessment"
-            title="Theory grading"
-            subtitle="Written answers waiting for a score. Open a script, mark it and move on to the next."
+            eyebrow={t("Assessment")}
+            title={t("Theory grading")}
+            subtitle={t("Written answers waiting for a score. Open a script, mark it and move on to the next.")}
             icon={FileSignature}
             tone="amber"
           />
@@ -6872,9 +6873,9 @@ function TeacherWorkspace({
       return (
         <section className="screen-grid">
           <PageHeader
-            eyebrow="Me"
-            title="My HR"
-            subtitle="Ask for leave or a salary advance, and keep track of your pay and attendance."
+            eyebrow={t("Me")}
+            title={t("My HR")}
+            subtitle={t("Ask for leave or a salary advance, and keep track of your pay and attendance.")}
             icon={Briefcase}
             tone="emerald"
           />

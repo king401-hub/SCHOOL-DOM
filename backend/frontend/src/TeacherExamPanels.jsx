@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import FormattedTextarea from "./components/FormattedTextarea";
 import RichText from "./components/RichText";
 import { formatDate, MetricCard, MultiSelectBox, requestJson, Spinner, MeetingLinkField, MEET_LINK_PATTERN } from "./AppShared";
@@ -3346,6 +3347,7 @@ export function TeacherPastExamsPanel({ session, onEditExam, onCreateExam, loadi
 }
 
 export function ClassMessageComposer({ classOptions = [], departmentOptions = [], canBroadcastEveryone = false, onSend }) {
+  const { t } = useTranslation();
   const hasDepartments = departmentOptions.length > 0;
   const [audience, setAudience] = useState("class");
   const [form, setForm] = useState({ classId: "", department: "", subject: "", body: "" });
@@ -3380,20 +3382,20 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (audience === "class" && !form.classId) {
-      setError("Choose a class before sending.");
+      setError(t("Choose a class before sending."));
       return;
     }
     if (audience === "department" && !form.department) {
-      setError("Choose a department before sending.");
+      setError(t("Choose a department before sending."));
       return;
     }
     const trimmedMeetLink = audience === "everyone" ? "" : meetLink.trim();
     if (!form.body.trim() && attachments.length === 0 && !trimmedMeetLink) {
-      setError(audience === "everyone" ? "Write an announcement before sending." : "Write a message, choose an attachment, or add a meeting link before sending.");
+      setError(audience === "everyone" ? t("Write an announcement before sending.") : t("Write a message, choose an attachment, or add a meeting link before sending."));
       return;
     }
     if (trimmedMeetLink && !MEET_LINK_PATTERN.test(trimmedMeetLink)) {
-      setError("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx).");
+      setError(t("That doesn't look like a Google Meet link (meet.google.com/xxx-xxxx-xxx)."));
       return;
     }
     setError("");
@@ -3409,7 +3411,7 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
         attachments,
         meet_link: trimmedMeetLink,
       });
-      setFeedback(result?.message || (trimmedMeetLink ? "Meeting invite sent." : audience === "everyone" ? "Announcement published." : "Message sent."));
+      setFeedback(result?.message || (trimmedMeetLink ? t("Meeting invite sent.") : audience === "everyone" ? t("Announcement published.") : t("Message sent.")));
       setForm((prev) => ({ ...prev, subject: "", body: "" }));
       setAttachments([]);
       setMeetLink("");
@@ -3418,7 +3420,7 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
         attachmentInputRef.current.value = "";
       }
     } catch (sendError) {
-      setError(sendError.message || "Could not send message.");
+      setError(sendError.message || t("Could not send message."));
     } finally {
       setIsSending(false);
     }
@@ -3436,8 +3438,8 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
         <div className="ts-msgcompose__title">
           <span className="ts-msgcompose__icon" aria-hidden="true"><Megaphone size={18} /></span>
           <div>
-            <h3>{hasDepartments ? "Message a class or department" : "Message a class"}</h3>
-            <small>Send an announcement, or a Google Meet invite, to everyone you pick.</small>
+            <h3>{hasDepartments ? t("Message a class or department") : t("Message a class")}</h3>
+            <small>{t("Send an announcement, or a Google Meet invite, to everyone you pick.")}</small>
           </div>
         </div>
       </div>
@@ -3445,22 +3447,22 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
         <div className="panel-form-grid">
           {showAudiencePicker ? (
             <label className="panel-field">
-              Audience
+              {t("Audience")}
               <select value={audience} onChange={(event) => setAudience(event.target.value)}>
-                <option value="class">A class</option>
-                {hasDepartments ? <option value="department">A staff department</option> : null}
-                {canBroadcastEveryone ? <option value="everyone">Everyone (school-wide announcement)</option> : null}
+                <option value="class">{t("A class")}</option>
+                {hasDepartments ? <option value="department">{t("A staff department")}</option> : null}
+                {canBroadcastEveryone ? <option value="everyone">{t("Everyone (school-wide announcement)")}</option> : null}
               </select>
             </label>
           ) : null}
           {audience === "class" ? (
             <label className="panel-field">
-              Class
+              {t("Class")}
               <select
                 value={form.classId}
                 onChange={(event) => setForm((prev) => ({ ...prev, classId: event.target.value }))}
               >
-                <option value="">Choose a class</option>
+                <option value="">{t("Choose a class")}</option>
                 {classOptions.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label || item.name}
@@ -3470,12 +3472,12 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
             </label>
           ) : audience === "department" ? (
             <label className="panel-field">
-              Department
+              {t("Department")}
               <select
                 value={form.department}
                 onChange={(event) => setForm((prev) => ({ ...prev, department: event.target.value }))}
               >
-                <option value="">Choose a department</option>
+                <option value="">{t("Choose a department")}</option>
                 {departmentOptions.map((item) => (
                   <option key={item} value={item}>{item}</option>
                 ))}
@@ -3483,23 +3485,23 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
             </label>
           ) : null}
           <label className="panel-field">
-            Subject (optional)
+            {t("Subject (optional)")}
             <input
               value={form.subject}
               onChange={(event) => setForm((prev) => ({ ...prev, subject: event.target.value }))}
-              placeholder="e.g. Homework for Friday"
+              placeholder={t("e.g. Homework for Friday")}
             />
           </label>
           <label className="panel-field full">
-            Your message
+            {t("Your message")}
             <textarea
               value={form.body}
               onChange={(event) => setForm((prev) => ({ ...prev, body: event.target.value }))}
-              placeholder="What would you like them to know?"
+              placeholder={t("What would you like them to know?")}
             />
           </label>
           <label className="panel-field full">
-            Attach files (up to 5)
+            {t("Attach files (up to 5)")}
             <input ref={attachmentInputRef} type="file" multiple onChange={(event) => setAttachments(Array.from(event.target.files || []).slice(0, 5))} />
             {attachments.length ? <small className="field-note">{attachments.map((file) => file.name).join(", ")}</small> : null}
           </label>
@@ -3509,7 +3511,7 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
                 <MeetingLinkField value={meetLink} onChange={setMeetLink} disabled={isSending} />
               ) : (
                 <button type="button" className="meeting-link-toggle-btn" onClick={() => setShowMeetField(true)}>
-                  <Video size={14} aria-hidden="true" /> Add a Google Meet invite
+                  <Video size={14} aria-hidden="true" /> {t("Add a Google Meet invite")}
                 </button>
               )}
             </div>
@@ -3519,7 +3521,7 @@ export function ClassMessageComposer({ classOptions = [], departmentOptions = []
         {feedback ? <p className="form-feedback success">{feedback}</p> : null}
         <div className="panel-form-actions">
           <button type="submit" disabled={isSending || !canSubmit}>
-            {isSending ? <><Spinner size={14} /> Sending…</> : <><Send size={15} aria-hidden="true" /> {audience === "everyone" ? "Publish announcement" : meetLink.trim() ? "Send meeting invite" : "Send"}</>}
+            {isSending ? <><Spinner size={14} /> {t("Sending…")}</> : <><Send size={15} aria-hidden="true" /> {audience === "everyone" ? t("Publish announcement") : meetLink.trim() ? t("Send meeting invite") : t("Send")}</>}
           </button>
         </div>
       </form>
