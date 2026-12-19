@@ -3458,6 +3458,11 @@ def charge_sms_wallet(tenant, credits_needed: int, category: str, narration: str
             metadata={"category": category, **(metadata or {})},
             created_by=actor,
         )
+
+    # Outside the transaction above (it makes its own outbound SMS call, via
+    # send_kudisms rather than this wallet - see the helper's docstring) so a
+    # slow notification send never holds the wallet row locked.
+    _notify_admins_if_sms_wallet_crossed_threshold(tenant, locked_wallet, balance_before)
     return tx
 
 
@@ -3519,7 +3524,64 @@ def adjust_sms_wallet(tenant, credits_delta: int, reason: str, actor=None) -> Sm
         f"SMS wallet adjusted by {credits_delta:+d} credits: {reason}",
         reference=tx.reference,
     )
+    _notify_admins_if_sms_wallet_crossed_threshold(tenant, locked_wallet, balance_before)
     return tx
+
+
+SMS_WALLET_ALERT_ADMIN_ROLES = ("school_admin", "principal", "super_admin")
+
+
+def _notify_admins_if_sms_wallet_crossed_threshold(tenant, wallet, balance_before: int):
+    """Fires at most once per dip: compares where the balance was before this
+    debit to where it ended up, and only texts admins on the debit that
+    actually crosses low_balance_threshold (or, more urgently, empties the
+    wallet outright) - not on every debit that happens to still be below it.
+    A later top-up that pushes the balance back above a threshold naturally
+    re-arms it, since the next debit's balance_before will be above that
+    threshold again. Never raises - a notification failure must not break
+    whatever real SMS send or adjustment triggered the charge."""
+    try:
+        was_dry = balance_before < SMS_CREDITS_PER_MESSAGE
+        now_dry = wallet.balance < SMS_CREDITS_PER_MESSAGE
+        was_low = balance_before <= wallet.low_balance_threshold
+        now_low = wallet.balance <= wallet.low_balance_threshold
+        if now_dry and not was_dry:
+            _notify_admins_of_sms_wallet_balance(tenant, wallet, is_dry=True)
+        elif now_low and not was_low:
+            _notify_admins_of_sms_wallet_balance(tenant, wallet, is_dry=False)
+    except Exception:
+        logger.exception("Low SMS wallet balance admin notification failed for tenant %s", tenant)
+
+
+def _notify_admins_of_sms_wallet_balance(tenant, wallet, *, is_dry):
+    """Texts the school's own admins directly via send_kudisms - billed to
+    SchoolDom's own platform KudiSMS account (same as the daily attendance
+    report in core/tasks.py), NOT this same wallet - so the warning about an
+    empty/low wallet doesn't itself depend on that wallet having credits
+    left to send it."""
+    from users.models import User
+
+    school_name = getattr(tenant, "name", "your school")
+    if is_dry:
+        message = (
+            f"{school_name}: your SMS wallet is empty. SMS to parents/guardians "
+            f"will stop sending until you top up."
+        )
+    else:
+        message = (
+            f"{school_name}: your SMS wallet has {wallet.balance} credit(s) left. "
+            f"Top up soon to avoid interrupted SMS to parents/guardians."
+        )
+
+    admins = User.objects.filter(tenant=tenant, role__in=SMS_WALLET_ALERT_ADMIN_ROLES, is_active=True)
+    for admin in admins:
+        phone = (admin.phone or "").strip()
+        if not phone:
+            continue
+        try:
+            send_kudisms(phone, message)
+        except Exception:
+            logger.exception("SMS wallet balance notification send failed for tenant %s, admin %s", tenant, admin.id)
 
 
 def _sweep_student_wallet_to_admin(wallet: Wallet, actor=None, source_reference: str = ""):

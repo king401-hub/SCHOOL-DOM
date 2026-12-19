@@ -1750,8 +1750,83 @@ class SmsWalletTests(TestCase):
         with self.assertRaises(InsufficientSmsCreditsError):
             adjust_sms_wallet(self.school, -10, reason="Bad correction", actor=self.admin)
 
+    @patch("finance.services.send_kudisms")
+    def test_charge_notifies_admins_once_crossing_into_low_balance(self, mock_kudisms):
+        mock_kudisms.return_value = {"status": "success", "error_code": "000"}
+        self.admin.phone = "+15550009999"
+        self.admin.save(update_fields=["phone"])
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 55
+        wallet.save(update_fields=["balance", "updated_at"])
+
+        charge_sms_wallet(self.school, 10, category="attendance")  # 55 -> 45, crosses the 50 threshold
+
+        mock_kudisms.assert_called_once()
+        phone_arg, message_arg = mock_kudisms.call_args[0][:2]
+        self.assertEqual(phone_arg, "+15550009999")
+        self.assertIn("45 credit", message_arg)
+
+        mock_kudisms.reset_mock()
+        charge_sms_wallet(self.school, 1, category="attendance")  # still below threshold - no repeat text
+        mock_kudisms.assert_not_called()
+
+    @patch("finance.services.send_kudisms")
+    def test_charge_notifies_admins_when_wallet_goes_dry(self, mock_kudisms):
+        mock_kudisms.return_value = {"status": "success", "error_code": "000"}
+        self.admin.phone = "+15550009999"
+        self.admin.save(update_fields=["phone"])
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 1
+        wallet.save(update_fields=["balance", "updated_at"])
+
+        charge_sms_wallet(self.school, 1, category="attendance")
+
+        mock_kudisms.assert_called_once()
+        message_arg = mock_kudisms.call_args[0][1]
+        self.assertIn("wallet is empty", message_arg)
+
+    @patch("finance.services.send_kudisms")
+    def test_sms_wallet_notification_does_not_itself_spend_wallet_credits(self, mock_kudisms):
+        # The admin notice goes out via send_kudisms (billed to SchoolDom's own
+        # platform account), never through this same wallet - otherwise a
+        # dry/near-dry wallet could never afford to warn anyone about it.
+        mock_kudisms.return_value = {"status": "success", "error_code": "000"}
+        self.admin.phone = "+15550009999"
+        self.admin.save(update_fields=["phone"])
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 55
+        wallet.save(update_fields=["balance", "updated_at"])
+
+        charge_sms_wallet(self.school, 10, category="attendance")
+
         wallet.refresh_from_db()
-        self.assertEqual(wallet.balance, 3)
+        self.assertEqual(wallet.balance, 45)
+
+    @patch("finance.services.send_kudisms")
+    def test_charge_does_not_notify_an_admin_with_no_phone_on_file(self, mock_kudisms):
+        mock_kudisms.return_value = {"status": "success", "error_code": "000"}
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 55
+        wallet.save(update_fields=["balance", "updated_at"])
+
+        charge_sms_wallet(self.school, 10, category="attendance")
+        mock_kudisms.assert_not_called()
+
+    @patch("finance.services.send_kudisms")
+    def test_adjust_sms_wallet_also_notifies_on_crossing_into_low_balance(self, mock_kudisms):
+        mock_kudisms.return_value = {"status": "success", "error_code": "000"}
+        self.admin.phone = "+15550009999"
+        self.admin.save(update_fields=["phone"])
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 55
+        wallet.save(update_fields=["balance", "updated_at"])
+
+        adjust_sms_wallet(self.school, -10, reason="Manual correction", actor=self.admin)
+
+        mock_kudisms.assert_called_once()
+
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.balance, 45)
 
     @patch("finance.services._dispatch_wallet_sms")
     def test_send_wallet_sms_charges_one_credit_and_logs_sent(self, mock_send):
