@@ -1358,7 +1358,7 @@ namespace SchoolDom.StudentCbt.Win7
                         Top = i * 56,
                         Width = innerWidth - 8,
                         Height = 54,
-                        Text = ((char)('A' + i)) + ". " + options[i],
+                        Text = ((char)('A' + i)) + ". " + NormalizeMathTextPlain(options[i]),
                         Tag = "answer:" + i,
                         Font = ReadableExamFont(12, false),
                         ForeColor = Palette.Text,
@@ -1614,6 +1614,97 @@ namespace SchoolDom.StudentCbt.Win7
             }
             sb.Append("</tbody></table>");
             return sb.ToString();
+        }
+
+        // Plain-text counterpart of NormalizeMathText, for the answer options list - those
+        // render as native RadioButton/Label controls (see the options loop above), not the
+        // WebBrowser used for the question stem, so there is no HTML renderer available and
+        // a raw "\frac{1}{2}" or "\begin{pmatrix}..." was showing up completely unconverted.
+        // Fractions and matrices fall back to flat text (matrices have no precedent anywhere
+        // else in this codebase; fractions use the same "(a)/(b)" flat form the web app's own
+        // normalizeMathText.jsx already falls back to) since a plain Label can't stack a
+        // fraction or draw a bracketed table the way the embedded browser can.
+        internal static string NormalizeMathTextPlain(string text)
+        {
+            var value = text ?? "";
+
+            value = value
+                .Replace("â€¢", "-").Replace("â€“", "-").Replace("â€”", "-")
+                .Replace("â€˜", "'").Replace("â€™", "'")
+                .Replace("â€œ", "\"").Replace("â€\u009d", "\"").Replace("â€¦", "...")
+                .Replace("Â°", "°").Replace("Â±", "±").Replace("Ã—", "×").Replace("Ã·", "÷");
+
+            value = Regex.Replace(value, @"\${2}([^$]+)\${2}", "$1");
+            value = Regex.Replace(value, @"\$([^$\n]+)\$", "$1");
+            value = Regex.Replace(value, @"\\\((.*?)\\\)", "$1");
+            value = Regex.Replace(value, @"\\\[(.*?)\\\]", "$1", RegexOptions.Singleline);
+            value = Regex.Replace(value, @"\\left\b", "");
+            value = Regex.Replace(value, @"\\right\b", "");
+
+            value = MatrixRegex.Replace(value, match => BuildMatrixPlainText(match.Groups["body"].Value, match.Groups["kind"].Value));
+            value = FractionRegex.Replace(value, match => "(" + match.Groups["num"].Value.Trim() + ")/(" + match.Groups["den"].Value.Trim() + ")");
+
+            value = Regex.Replace(value, @"\\sqrt\{([^{}]+)\}", "√($1)");
+            value = Regex.Replace(value, @"\\(?:text|mathrm|mathbf|textbf|operatorname|ce)\{([^{}]+)\}", "$1");
+            value = value.Replace("\\{", "{").Replace("\\}", "}");
+            value = Regex.Replace(value, @"#(?=\d)", "N");
+            value = Regex.Replace(value, @"\\\s+", " ");
+
+            foreach (var replacement in MathSymbolReplacements)
+            {
+                value = replacement.Item1.Replace(value, replacement.Item2);
+            }
+
+            value = Regex.Replace(value, @"\\([#$%&_^{}])", "$1");
+            value = Regex.Replace(value, @"\\([A-Za-z]+)", "$1");
+
+            value = Regex.Replace(value, @"\^\{([+-]?[0-9]+)\}", match => ToSuperscript(match.Groups[1].Value));
+            value = Regex.Replace(value, @"\^\{([^{}]+)\}", "^($1)");
+            value = Regex.Replace(value, @"_\{([+-]?[0-9]+)\}", match => ToSubscript(match.Groups[1].Value));
+            value = Regex.Replace(value, @"_\{([^{}]+)\}", "_($1)");
+            value = Regex.Replace(value, @"\^([+-]?\d+(?:\.\d+)?)", match => ToSuperscript(match.Groups[1].Value));
+            value = Regex.Replace(value, @"_([A-Za-z0-9]+)", match => ToSubscript(match.Groups[1].Value));
+
+            value = Regex.Replace(value, @"[{}]", "");
+            value = Regex.Replace(value, @"[ \t]{2,}", " ");
+
+            return value.Trim();
+        }
+
+        private static string BuildMatrixPlainText(string body, string kind)
+        {
+            var rows = Regex.Split((body ?? "").Trim(), @"\\\\")
+                .Select(row => string.Join(" ", row.Split('&').Select(cell => cell.Trim()).Where(cell => cell.Length > 0)))
+                .Where(row => row.Length > 0)
+                .ToList();
+            if (rows.Count == 0) return "";
+            var bracketed = !string.Equals(kind, "matrix", StringComparison.OrdinalIgnoreCase);
+            var joined = string.Join("; ", rows);
+            return bracketed ? "[" + joined + "]" : joined;
+        }
+
+        private static readonly Dictionary<char, char> SuperscriptMap = new Dictionary<char, char>
+        {
+            { '0', '\u2070' }, { '1', '\u00B9' }, { '2', '\u00B2' }, { '3', '\u00B3' }, { '4', '\u2074' },
+            { '5', '\u2075' }, { '6', '\u2076' }, { '7', '\u2077' }, { '8', '\u2078' }, { '9', '\u2079' },
+            { '+', '\u207A' }, { '-', '\u207B' },
+        };
+
+        private static readonly Dictionary<char, char> SubscriptMap = new Dictionary<char, char>
+        {
+            { '0', '\u2080' }, { '1', '\u2081' }, { '2', '\u2082' }, { '3', '\u2083' }, { '4', '\u2084' },
+            { '5', '\u2085' }, { '6', '\u2086' }, { '7', '\u2087' }, { '8', '\u2088' }, { '9', '\u2089' },
+            { '+', '\u208A' }, { '-', '\u208B' },
+        };
+
+        private static string ToSuperscript(string digits)
+        {
+            return new string(digits.Select(c => SuperscriptMap.ContainsKey(c) ? SuperscriptMap[c] : c).ToArray());
+        }
+
+        private static string ToSubscript(string digits)
+        {
+            return new string(digits.Select(c => SubscriptMap.ContainsKey(c) ? SubscriptMap[c] : c).ToArray());
         }
 
         // The Instructions screen shows this in a plain TextBox, not the WebBrowser used for
