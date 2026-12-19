@@ -708,6 +708,11 @@ WHATSAPP_AI_HOURLY_LIMIT = int(os.getenv('WHATSAPP_AI_HOURLY_LIMIT', '10'))
 WHATSAPP_REPORT_CARD_PDF = os.getenv('WHATSAPP_REPORT_CARD_PDF', 'false').lower() == 'true'
 # Name of the body variable holding the school name in the menu template (blank = none).
 BAHASHA_MENU_TEMPLATE_SCHOOL_PARAM = os.getenv('BAHASHA_MENU_TEMPLATE_SCHOOL_PARAM', '')
+# Guardian "hasn't been seen at school" nudge SMS (users.app_views.
+# send_automatic_inactivity_follow_up_sms) - on by default. Set to 'false'
+# during a school break so the whole-term absence doesn't text every
+# guardian; flip back to 'true' (or unset) when schools resume.
+INACTIVITY_FOLLOW_UP_SMS_ENABLED = os.getenv('INACTIVITY_FOLLOW_UP_SMS_ENABLED', 'true').lower() == 'true'
 # Approved template for the daily WhatsApp attendance report (core.tasks.
 # send_daily_attendance_report) - a business-initiated message sent on a
 # schedule, so it always needs a template regardless of whether the admin's

@@ -6459,7 +6459,12 @@ def send_automatic_inactivity_follow_up_sms(school):
     suspended the account (see InactiveStudentsPanel's Suspend button, which
     sets user.is_active=False) - one SMS per inactivity streak, tracked via
     StudentProfile.inactivity_follow_up_sms_sent_for so a student who keeps
-    not showing up isn't texted again every day this job runs."""
+    not showing up isn't texted again every day this job runs. Gated by
+    settings.INACTIVITY_FOLLOW_UP_SMS_ENABLED so this can be paused during a
+    school break without code changes - see that setting's comment."""
+    if not getattr(settings, "INACTIVITY_FOLLOW_UP_SMS_ENABLED", True):
+        return 0
+
     from rfid_attendance.services import _legacy_tenant_for_attendance
 
     from finance.models import SmsMessageLog
