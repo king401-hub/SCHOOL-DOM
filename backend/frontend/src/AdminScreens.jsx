@@ -90,22 +90,22 @@ function ConfirmModal({ open, title, message, confirmLabel = "Confirm", secondar
 /** School-wide "a term/session just ended" confirmation, driven by
  * screenData["/dashboard"]?.term_transition (see backend/users/app_views.py
  * dashboard_snapshot's term_transition key). Not dismissible via backdrop
- * click or Escape - it's a once-per-transition confirmation, not a casual
- * notice, and it clears for every admin at the school the moment any one of
- * them confirms it (see term_transition_resolve on the backend). */
+ * click or Escape when a next term already exists - it's a once-per-transition
+ * confirmation, not a casual notice, and it clears for every admin at the
+ * school the moment any one of them confirms it (see term_transition_resolve
+ * on the backend). The next_term_missing case is the exception: configuring
+ * the next term isn't necessarily this admin's job (e.g. a principal/teacher
+ * account that isn't the one who sets up terms), so it offers a "Not now"
+ * escape hatch instead of trapping them out of their own dashboard. */
 function TermTransitionPopup({ data, session, onResolved, onNavigate }) {
   const [summary, setSummary] = useState(null);
   const [summaryError, setSummaryError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // "Open Term Settings" sends the admin to /settings to actually fix this,
-  // but this popup is rendered unconditionally at the top of the app (so it
-  // survives route changes) and isn't tied to the dashboard route - without
-  // this it would keep floating over the Settings page they were just sent
-  // to, blocking the very form they need to fill in. There's no matching
-  // reset: the backend hasn't resolved anything yet (that needs an actual
-  // next term), so this stays dismissed for the session - a full reload
-  // (or the term actually getting configured) is what brings it back.
+  // Also set by the "Not now" button for the next_term_missing case - either
+  // way, there's no matching reset: the backend hasn't resolved anything yet
+  // (that needs an actual next term), so this stays dismissed for the session
+  // - a full reload (or the term actually getting configured) brings it back.
   const [dismissedForSettings, setDismissedForSettings] = useState(false);
 
   useEffect(() => {
@@ -181,6 +181,13 @@ function TermTransitionPopup({ data, session, onResolved, onNavigate }) {
               }}
             >
               Open Term Settings
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setDismissedForSettings(true)}
+            >
+              Not now - let me use my dashboard
             </button>
           </div>
         </>
