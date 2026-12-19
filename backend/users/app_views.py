@@ -6434,7 +6434,7 @@ def send_inactive_student_follow_up_sms(request, student_id):
     )
 
 
-INACTIVITY_FOLLOW_UP_SMS_DAYS = 7
+INACTIVITY_FOLLOW_UP_SMS_DAYS = 14
 
 # Stand-in for "last_active is None" (never attended at all) when recording
 # which streak a follow-up SMS was sent for - distinguishes that case from a
@@ -6444,18 +6444,17 @@ _NEVER_ACTIVE_FOLLOW_UP_MARKER = date(1900, 1, 1)
 
 
 def _inactive_student_follow_up_message(profile, last_active, school_name):
-    since_text = f"since {last_active.strftime('%d %b %Y')}" if last_active else "this term"
+    since_text = f"since {last_active.strftime('%d %b')}" if last_active else "this term"
     student_name = profile.user.get_full_name() or profile.user.email
     return (
         f"Dear {profile.guardian_name or 'Parent/Guardian'}, we hope all is well. {student_name} "
-        f"hasn't been seen at {school_name} {since_text}. We're concerned and hope everything is "
-        f"okay. Kindly check in with us."
+        f"hasn't been seen at {school_name} {since_text}. We are concerned. Kindly check in. Thank you."
     )
 
 
 def send_automatic_inactivity_follow_up_sms(school):
     """Nudge guardians of students who have gone INACTIVITY_FOLLOW_UP_SMS_DAYS
-    with no present/late attendance, as long as the admin hasn't already
+    (two weeks) with no present/late attendance, as long as the admin hasn't already
     suspended the account (see InactiveStudentsPanel's Suspend button, which
     sets user.is_active=False) - one SMS per inactivity streak, tracked via
     StudentProfile.inactivity_follow_up_sms_sent_for so a student who keeps

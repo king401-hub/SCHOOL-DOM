@@ -5722,7 +5722,7 @@ class InactiveStudentsAPITests(TestCase):
 class AutomaticInactivityFollowUpSmsTests(TestCase):
     """The daily job (users.app_views.send_automatic_inactivity_follow_up_sms,
     run via `manage.py send_inactive_student_follow_up_sms`) texts a guardian
-    once a student has gone INACTIVITY_FOLLOW_UP_SMS_DAYS (7) with no
+    once a student has gone INACTIVITY_FOLLOW_UP_SMS_DAYS (14) with no
     present/late attendance, unless the admin has already suspended the
     account - and sends at most one SMS per inactivity streak."""
 
@@ -5759,19 +5759,19 @@ class AutomaticInactivityFollowUpSmsTests(TestCase):
 
         AttendanceRecord.objects.create(
             student=self.stale_student, class_group=self.classroom,
-            date=self.today - timedelta(days=10), status="present", tenant=self.legacy_tenant,
+            date=self.today - timedelta(days=20), status="present", tenant=self.legacy_tenant,
         )
         AttendanceRecord.objects.create(
             student=self.recent_student, class_group=self.classroom,
-            date=self.today - timedelta(days=2), status="present", tenant=self.legacy_tenant,
+            date=self.today - timedelta(days=13), status="present", tenant=self.legacy_tenant,
         )
         AttendanceRecord.objects.create(
             student=self.suspended_student, class_group=self.classroom,
-            date=self.today - timedelta(days=10), status="present", tenant=self.legacy_tenant,
+            date=self.today - timedelta(days=20), status="present", tenant=self.legacy_tenant,
         )
 
     @patch("finance.services._dispatch_wallet_sms")
-    def test_sends_sms_for_a_student_inactive_a_week_or_more(self, mock_send):
+    def test_sends_sms_for_a_student_inactive_two_weeks_or_more(self, mock_send):
         mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
         from users.app_views import send_automatic_inactivity_follow_up_sms
 
@@ -5782,17 +5782,17 @@ class AutomaticInactivityFollowUpSmsTests(TestCase):
         self.assertEqual(mock_send.call_args[0][0], normalize_phone_number(self.stale_profile.guardian_phone))
         message = mock_send.call_args[0][1]
         self.assertIn("we hope all is well", message)
-        self.assertIn("We're concerned and hope everything is okay", message)
+        self.assertIn("We are concerned. Kindly check in. Thank you.", message)
         self.assertIn(self.stale_student.get_full_name(), message)
         log = SmsMessageLog.objects.get(category=SmsMessageLog.PARENT_ALERT)
         self.assertEqual(log.delivery_status, SmsMessageLog.SENT)
         self.stale_profile.refresh_from_db()
         self.assertEqual(
-            self.stale_profile.inactivity_follow_up_sms_sent_for, self.today - timedelta(days=10)
+            self.stale_profile.inactivity_follow_up_sms_sent_for, self.today - timedelta(days=20)
         )
 
     @patch("finance.services._dispatch_wallet_sms")
-    def test_does_not_text_a_student_inactive_for_under_a_week(self, mock_send):
+    def test_does_not_text_a_student_inactive_for_under_two_weeks(self, mock_send):
         mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
         from users.app_views import send_automatic_inactivity_follow_up_sms
 
@@ -5831,10 +5831,12 @@ class AutomaticInactivityFollowUpSmsTests(TestCase):
         self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 1)
         mock_send.reset_mock()
 
-        # The student shows up again, then goes quiet for a fresh week.
+        # The student shows up again, then goes quiet for a fresh stretch -
+        # still past the two-week cutoff, but a different (more recent) last
+        # attendance date, so it counts as a new streak.
         AttendanceRecord.objects.create(
             student=self.stale_student, class_group=self.classroom,
-            date=self.today - timedelta(days=8), status="present", tenant=self.legacy_tenant,
+            date=self.today - timedelta(days=15), status="present", tenant=self.legacy_tenant,
         )
         self.stale_profile.refresh_from_db()
         self.assertEqual(send_automatic_inactivity_follow_up_sms(self.school), 1)
