@@ -6704,6 +6704,18 @@ function AdminResultsScreen({
     return () => { cancelled = true; };
   }, [session, loadedStudentCode, singleReportTermId]);
 
+  const toggleAdminTrait = (category, name) => {
+    setAdminTraitSelected((prev) => {
+      const current = { ...prev[category] };
+      if (Object.prototype.hasOwnProperty.call(current, name)) {
+        delete current[name];
+      } else {
+        current[name] = "";
+      }
+      return { ...prev, [category]: current };
+    });
+  };
+
   const setAdminTraitRating = (category, name, rating) => {
     setAdminTraitSelected((prev) => ({ ...prev, [category]: { ...prev[category], [name]: rating } }));
   };
@@ -7055,7 +7067,7 @@ function AdminResultsScreen({
           <div className="panel-head">
             <div>
               <h3>Affective Traits &amp; Psychomotor Skills</h3>
-              <small>Add a figure/grade for whichever traits apply to {report.student?.name || "this student"} for this term - they print on the report card above. Leave a trait blank to leave it off the report.</small>
+              <small>Tick whichever traits apply to {report.student?.name || "this student"} for this term - they print on the report card above. Add a figure or grade next to a ticked trait if you'd like one; it's optional.</small>
             </div>
           </div>
           {adminTraitLoading ? (
@@ -7065,35 +7077,45 @@ function AdminResultsScreen({
               <div className="teacher-traits-grid">
                 <div className="teacher-traits-col">
                   <h4>Affective Traits</h4>
-                  {adminTraitCatalog.affective.map((name) => (
-                    <label key={name} className="teacher-trait-row">
-                      <span>{name}</span>
-                      <input
-                        type="text"
-                        className="teacher-trait-rating-input"
-                        value={adminTraitSelected.affective[name] || ""}
-                        onChange={(event) => setAdminTraitRating("affective", name, event.target.value)}
-                        placeholder="e.g. 5, A, Good"
-                        maxLength={20}
-                      />
-                    </label>
-                  ))}
+                  {adminTraitCatalog.affective.map((name) => {
+                    const checked = Object.prototype.hasOwnProperty.call(adminTraitSelected.affective, name);
+                    return (
+                      <label key={name} className="teacher-trait-row">
+                        <input type="checkbox" checked={checked} onChange={() => toggleAdminTrait("affective", name)} />
+                        <span>{name}</span>
+                        <input
+                          type="text"
+                          className="teacher-trait-rating-input"
+                          value={adminTraitSelected.affective[name] || ""}
+                          onChange={(event) => setAdminTraitRating("affective", name, event.target.value)}
+                          disabled={!checked}
+                          placeholder="e.g. 5, A, Good"
+                          maxLength={20}
+                        />
+                      </label>
+                    );
+                  })}
                 </div>
                 <div className="teacher-traits-col">
                   <h4>Psychomotor Skills</h4>
-                  {adminTraitCatalog.psychomotor.map((name) => (
-                    <label key={name} className="teacher-trait-row">
-                      <span>{name}</span>
-                      <input
-                        type="text"
-                        className="teacher-trait-rating-input"
-                        value={adminTraitSelected.psychomotor[name] || ""}
-                        onChange={(event) => setAdminTraitRating("psychomotor", name, event.target.value)}
-                        placeholder="e.g. 5, A, Good"
-                        maxLength={20}
-                      />
-                    </label>
-                  ))}
+                  {adminTraitCatalog.psychomotor.map((name) => {
+                    const checked = Object.prototype.hasOwnProperty.call(adminTraitSelected.psychomotor, name);
+                    return (
+                      <label key={name} className="teacher-trait-row">
+                        <input type="checkbox" checked={checked} onChange={() => toggleAdminTrait("psychomotor", name)} />
+                        <span>{name}</span>
+                        <input
+                          type="text"
+                          className="teacher-trait-rating-input"
+                          value={adminTraitSelected.psychomotor[name] || ""}
+                          onChange={(event) => setAdminTraitRating("psychomotor", name, event.target.value)}
+                          disabled={!checked}
+                          placeholder="e.g. 5, A, Good"
+                          maxLength={20}
+                        />
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
               {adminTraitError ? <p className="form-feedback error">{adminTraitError}</p> : null}

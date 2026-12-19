@@ -5907,6 +5907,18 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
     return () => { cancelled = true; };
   }, [session, traitStudentId]);
 
+  const toggleTrait = (category, name) => {
+    setTraitSelected((prev) => {
+      const current = { ...prev[category] };
+      if (Object.prototype.hasOwnProperty.call(current, name)) {
+        delete current[name];
+      } else {
+        current[name] = "";
+      }
+      return { ...prev, [category]: current };
+    });
+  };
+
   const setTraitRating = (category, name, rating) => {
     setTraitSelected((prev) => ({ ...prev, [category]: { ...prev[category], [name]: rating } }));
   };
@@ -6412,7 +6424,7 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
         <div className="panel-head">
           <div>
             <h3>Affective Traits &amp; Psychomotor Skills</h3>
-            <small>Add a figure/grade for whichever traits apply to a student this term - they print on the student's report card. Leave a trait blank to leave it off the report.</small>
+            <small>Tick whichever traits apply to a student this term - they print on the report card. Add a figure or grade next to a ticked trait if you'd like one; it's optional.</small>
           </div>
         </div>
         <div className="panel-form-grid">
@@ -6451,35 +6463,45 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
               <div className="teacher-traits-grid">
                 <div className="teacher-traits-col">
                   <h4>Affective Traits</h4>
-                  {traitCatalog.affective.map((name) => (
-                    <label key={name} className="teacher-trait-row">
-                      <span>{name}</span>
-                      <input
-                        type="text"
-                        className="teacher-trait-rating-input"
-                        value={traitSelected.affective[name] || ""}
-                        onChange={(event) => setTraitRating("affective", name, event.target.value)}
-                        placeholder="e.g. 5, A, Good"
-                        maxLength={20}
-                      />
-                    </label>
-                  ))}
+                  {traitCatalog.affective.map((name) => {
+                    const checked = Object.prototype.hasOwnProperty.call(traitSelected.affective, name);
+                    return (
+                      <label key={name} className="teacher-trait-row">
+                        <input type="checkbox" checked={checked} onChange={() => toggleTrait("affective", name)} />
+                        <span>{name}</span>
+                        <input
+                          type="text"
+                          className="teacher-trait-rating-input"
+                          value={traitSelected.affective[name] || ""}
+                          onChange={(event) => setTraitRating("affective", name, event.target.value)}
+                          disabled={!checked}
+                          placeholder="e.g. 5, A, Good"
+                          maxLength={20}
+                        />
+                      </label>
+                    );
+                  })}
                 </div>
                 <div className="teacher-traits-col">
                   <h4>Psychomotor Skills</h4>
-                  {traitCatalog.psychomotor.map((name) => (
-                    <label key={name} className="teacher-trait-row">
-                      <span>{name}</span>
-                      <input
-                        type="text"
-                        className="teacher-trait-rating-input"
-                        value={traitSelected.psychomotor[name] || ""}
-                        onChange={(event) => setTraitRating("psychomotor", name, event.target.value)}
-                        placeholder="e.g. 5, A, Good"
-                        maxLength={20}
-                      />
-                    </label>
-                  ))}
+                  {traitCatalog.psychomotor.map((name) => {
+                    const checked = Object.prototype.hasOwnProperty.call(traitSelected.psychomotor, name);
+                    return (
+                      <label key={name} className="teacher-trait-row">
+                        <input type="checkbox" checked={checked} onChange={() => toggleTrait("psychomotor", name)} />
+                        <span>{name}</span>
+                        <input
+                          type="text"
+                          className="teacher-trait-rating-input"
+                          value={traitSelected.psychomotor[name] || ""}
+                          onChange={(event) => setTraitRating("psychomotor", name, event.target.value)}
+                          disabled={!checked}
+                          placeholder="e.g. 5, A, Good"
+                          maxLength={20}
+                        />
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
               {traitError ? <p className="form-feedback error">{traitError}</p> : null}

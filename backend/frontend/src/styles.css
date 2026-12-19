@@ -8851,13 +8851,15 @@ body[data-theme="dark"] .teacher-traits-col h4 { color: #94a3b8; }
 .teacher-trait-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 0.5rem;
   padding: 0.4rem 0;
   font-size: 0.86rem;
   border-bottom: 1px solid #f1f5f9;
+  cursor: pointer;
 }
 body[data-theme="dark"] .teacher-trait-row { border-bottom-color: #1e293b; }
+.teacher-trait-row > input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; }
+.teacher-trait-row > span { flex: 1; }
 .teacher-trait-rating-input {
   width: 110px;
   flex-shrink: 0;
@@ -8868,7 +8870,9 @@ body[data-theme="dark"] .teacher-trait-row { border-bottom-color: #1e293b; }
   background: #ffffff;
   color: #1e293b;
 }
+.teacher-trait-rating-input:disabled { background: #f1f5f9; color: #94a3b8; cursor: not-allowed; }
 body[data-theme="dark"] .teacher-trait-rating-input { border-color: #334155; background: #0f172a; color: #e2e8f0; }
+body[data-theme="dark"] .teacher-trait-rating-input:disabled { background: #1e293b; color: #475569; }
 
 .teacher-results-score-section-label {
   margin-top: 0.15rem;

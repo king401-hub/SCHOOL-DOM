@@ -1219,21 +1219,23 @@ const tidyReportMark = (value) => {
 // StudentTraitRecord's wire shape, on both sides of the trait-rating UI
 // (teacher and admin panels in App.jsx / AdminScreens.jsx): the API's GET
 // `selected.affective/psychomotor` and the report card's
-// `affective_traits`/`psychomotor_skills` are each a list of
-// {name, rating}; the editing UI keeps them as a {name: rating} map instead,
-// since that's what a per-row input needs to look up its own value.
+// `affective_traits`/`psychomotor_skills` are each a list of {name, rating}
+// for whichever traits are flagged; the editing UI keeps them as a
+// {name: rating} map instead, since that's what a per-row input needs to
+// look up its own value. A trait is "flagged" purely by the key existing in
+// the map - its rating can still be "" (flagged with no figure given, same
+// as the original checkbox-only behavior) - so checking a trait and typing
+// its rating are two separate actions, not one.
 export function traitSelectionToMap(selected) {
   const toMap = (list) => Object.fromEntries((list || []).map((item) => [item.name, item.rating || ""]));
   return { affective: toMap(selected?.affective), psychomotor: toMap(selected?.psychomotor) };
 }
 
-// Inverse of traitSelectionToMap for the save payload - a trait only counts
-// as selected once it has a non-blank rating typed in; clearing the box is
-// how a teacher un-flags a trait, there's no separate checkbox anymore.
+// Inverse of traitSelectionToMap for the save payload - every key present in
+// the map is flagged (regardless of whether its rating is blank); a trait
+// is un-flagged by removing its key, not by clearing its rating.
 export function traitMapToEntries(map) {
-  return Object.entries(map || {})
-    .filter(([, rating]) => (rating || "").trim())
-    .map(([name, rating]) => ({ name, rating: rating.trim() }));
+  return Object.entries(map || {}).map(([name, rating]) => ({ name, rating: (rating || "").trim() }));
 }
 
 export function ReportCardSheet({ report, gradeScales = [], elementId }) {
