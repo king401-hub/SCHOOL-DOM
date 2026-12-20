@@ -14334,9 +14334,15 @@ def submit_subject_score(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    term = None
     if term_id not in (None, ""):
         term = get_object_or_404(_scope_to_user_tenant(Term.objects.all(), user), id=term_id)
+    else:
+        # No term picker touched - attach to the active term (or, if the
+        # school is between terms with none marked active, the most
+        # recent one) rather than leaving the score floating with no term
+        # at all, which previously made it invisible to any term-scoped
+        # report card or broadsheet.
+        term = _active_or_latest_term(user)
 
     tenant_obj = _tenant_for_model(StudentSubjectScore, user, school_code=request.data.get("school_code"))
     if not tenant_obj:
@@ -14664,8 +14670,8 @@ def results_snapshot(request):
                 for item in _scope_to_user_tenant(Subject.objects.all(), user)[:100]
             ],
             "terms": [
-                {"id": item.id, "name": item.name}
-                for item in _scope_to_user_tenant(Term.objects.all(), user)[:20]
+                {"id": item.id, "name": item.name, "is_active": item.is_active}
+                for item in _scope_to_user_tenant(Term.objects.all(), user).order_by("-start_date", "name")[:20]
             ],
             "academic_years": [
                 _academic_year_payload(item)

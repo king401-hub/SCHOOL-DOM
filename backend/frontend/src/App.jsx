@@ -5824,6 +5824,7 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
   const [form, setForm] = useState({
     student_id: "",
     subject_id: subjects[0]?.id || "",
+    term_id: "",
     max_score: 100,
     class_id: "",
     theory_score: "",
@@ -5843,6 +5844,18 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
   const [studentLoading, setStudentLoading] = useState(false);
   const [studentSearch, setStudentSearch] = useState("");
   const [resultsTab, setResultsTab] = useState("rankings");
+  const [termOptions, setTermOptions] = useState([]);
+
+  // Default the term picker to whichever term is active, else the most
+  // recently started one - a teacher can still switch it before saving,
+  // but a score should never go in untagged just because nobody touched
+  // this field.
+  useEffect(() => {
+    if (form.term_id || !termOptions.length) return;
+    const defaultTerm = termOptions.find((item) => item.is_active) || termOptions[0];
+    if (defaultTerm) setForm((prev) => ({ ...prev, term_id: defaultTerm.id }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [termOptions]);
 
   const [traitClassId, setTraitClassId] = useState("");
   const [traitStudentId, setTraitStudentId] = useState("");
@@ -5971,6 +5984,7 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
       // since, or from a previous visit) had no way back to admin at all -
       // this surfaces every still-unsent draft with its own Send action.
       setDrafts((snapshot?.results || []).filter((row) => row.approval_status === "draft"));
+      setTermOptions(snapshot?.options?.terms || []);
     } catch (loadError) {
       // No-op; teacher can still submit scores.
     }
@@ -6065,6 +6079,9 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
     if (form.class_id) {
       payload.class_id = form.class_id;
     }
+    if (form.term_id) {
+      payload.term_id = form.term_id;
+    }
     try {
       const result = await onSubmitScore(payload);
       setFeedback(result?.message || "Score recorded.");
@@ -6147,6 +6164,20 @@ export function TeacherResultsPanel({ session, school, subjects = [], classOptio
                     {subjects.map((subject) => (
                       <option key={subject.id} value={subject.id}>
                         {subject.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="panel-field">
+                  Term
+                  <select
+                    value={form.term_id}
+                    onChange={(event) => setForm((prev) => ({ ...prev, term_id: event.target.value }))}
+                  >
+                    {termOptions.length === 0 ? <option value="">No terms set up yet</option> : null}
+                    {termOptions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}{item.is_active ? " (active)" : ""}
                       </option>
                     ))}
                   </select>
