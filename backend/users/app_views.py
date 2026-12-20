@@ -66,6 +66,7 @@ from academic.models import (
     check_and_advance_term_transition,
     StudentClassPromotion,
     SchoolActivityCalendar,
+    ActivityReminderLog,
     TeacherNote,
     TimetableEntry,
     TimetableSettings,
@@ -685,6 +686,18 @@ def _upcoming_school_activities(user, limit=30):
         if len(upcoming) >= limit:
             break
     return upcoming
+
+
+def _activities_today_for_user(user):
+    """Dated activities (not month/year-only placeholders) whose date range
+    covers today, for the admin/teacher dashboard "happening today" badge."""
+    today = timezone.localdate()
+    qs = _scope_to_user_tenant(SchoolActivityCalendar.objects.all(), user).filter(
+        activity_date__lte=today
+    ).filter(
+        Q(end_date__gte=today) | Q(end_date__isnull=True, activity_date=today)
+    ).order_by("activity_date", "title")
+    return [_activity_calendar_payload(item) for item in qs]
 
 
 def _activity_calendar_items_from_request(request):
@@ -4397,6 +4410,7 @@ def dashboard_snapshot(request):
                 for student in recent_students
             ],
             "ongoing_meetings": _ongoing_meeting_invites_for_user(user, now=now),
+            "activities_today": _activities_today_for_user(user),
         }
     )
 
@@ -6183,6 +6197,7 @@ def teacher_dashboard(request):
                 for prompt in question_prompts_list
             ],
             "ongoing_meetings": _ongoing_meeting_invites_for_user(user, now=now),
+            "activities_today": _activities_today_for_user(user),
         }
     )
 
@@ -6536,6 +6551,116 @@ def send_automatic_inactivity_follow_up_sms(school):
         profile.save(update_fields=["inactivity_follow_up_sms_sent_for"])
         sent += 1
     return sent
+
+
+def _school_guardian_directory(school):
+    """{normalized_phone: display_name} for every distinct guardian phone at
+    this school (first or second guardian on any active student), built from
+    StudentProfile - the same source every other parent-facing SMS/WhatsApp
+    feature in this codebase reads from (see finance.services.parent_identity),
+    not a separate role="parent" User account. A phone shared by siblings, or
+    recorded as both a student's first and second guardian, appears once;
+    display_name is "" when the only name on file for that phone is a
+    placeholder like "Parent" rather than an actual name."""
+    from finance.services import _PLACEHOLDER_GUARDIAN_NAMES, normalize_phone_number
+
+    directory = {}
+    students = StudentProfile.objects.select_related("user").filter(
+        user__tenant=school, user__role="student", user__is_active=True,
+    ).only(
+        "guardian_phone", "guardian_name", "second_guardian_phone", "second_guardian_name", "user__id",
+    )
+    for profile in students:
+        for phone, name in (
+            (profile.guardian_phone, profile.guardian_name),
+            (profile.second_guardian_phone, profile.second_guardian_name),
+        ):
+            phone = (phone or "").strip()
+            if not phone:
+                continue
+            normalized = normalize_phone_number(phone)
+            if not normalized or normalized in directory:
+                continue
+            clean_name = (name or "").strip()
+            is_placeholder = clean_name.lower().strip(".") in _PLACEHOLDER_GUARDIAN_NAMES
+            directory[normalized] = "" if is_placeholder else clean_name
+    return directory
+
+
+def _activity_day_reminder_message(activity, school_name, guardian_name=""):
+    greeting = guardian_name or "Parent/Guardian"
+    return (
+        f"Dear {greeting}, this is a reminder that \"{activity.title}\" is taking place "
+        f"today at {school_name}. Thank you."
+    )
+
+
+ACTIVITY_REMINDER_SMS_ENABLED_SETTING = "ACTIVITY_REMINDER_SMS_ENABLED"
+
+
+def send_activity_day_parent_reminders(school):
+    """Text every parent once, the day a SchoolActivityCalendar entry's date
+    (or date range for a multi-day entry) covers today, about that activity.
+    Skips any activity already recorded in ActivityReminderLog for today (see
+    that model's docstring for why a separate table, rather than a flag on
+    SchoolActivityCalendar itself, is needed to stay correct across a full
+    calendar resave) - this also means a one-off broadcast that logs the same
+    (tenant, title, today) row itself (e.g. a manually sent Christmas message)
+    is never duplicated by this daily job. One SMS per distinct guardian
+    phone - siblings at the same school who share a guardian number are only
+    texted once per activity, not once per child. Gated by
+    settings.ACTIVITY_REMINDER_SMS_ENABLED so this can be paused without a
+    code change, same as the inactivity follow-up job above."""
+    if not getattr(settings, ACTIVITY_REMINDER_SMS_ENABLED_SETTING, True):
+        return 0
+
+    from rfid_attendance.services import _legacy_tenant_for_attendance
+    from finance.models import SmsMessageLog
+    from finance.services import InsufficientSmsCreditsError, SmsWalletLockedError, send_wallet_sms
+
+    today = timezone.localdate()
+    legacy_tenant = _legacy_tenant_for_attendance(school)
+
+    todays_activities = list(
+        SchoolActivityCalendar.objects.filter(tenant=legacy_tenant, activity_date__lte=today).filter(
+            Q(end_date__gte=today) | Q(end_date__isnull=True, activity_date=today)
+        )
+    )
+    if not todays_activities:
+        return 0
+
+    already_sent = set(
+        ActivityReminderLog.objects.filter(tenant=legacy_tenant, activity_date=today).values_list("title", flat=True)
+    )
+    pending = [activity for activity in todays_activities if activity.title not in already_sent]
+    if not pending:
+        return 0
+
+    guardians = _school_guardian_directory(school)
+    if not guardians:
+        return 0
+    school_name = getattr(school, "name", "the school")
+
+    total_sent = 0
+    for activity in pending:
+        sent_for_activity = 0
+        for phone, name in guardians.items():
+            message = _activity_day_reminder_message(activity, school_name, name)
+            try:
+                log = send_wallet_sms(
+                    school, phone, message, category=SmsMessageLog.ACTIVITY,
+                    narration=f"Activity reminder: {activity.title}",
+                )
+            except (InsufficientSmsCreditsError, SmsWalletLockedError):
+                continue
+            if log.delivery_status in (SmsMessageLog.SENT, SmsMessageLog.DELIVERED):
+                sent_for_activity += 1
+        ActivityReminderLog.objects.update_or_create(
+            tenant=legacy_tenant, title=activity.title, activity_date=today,
+            defaults={"recipients_sent": sent_for_activity},
+        )
+        total_sent += sent_for_activity
+    return total_sent
 
 
 def _reconcile_stuck_child_monitor_payments(parents):

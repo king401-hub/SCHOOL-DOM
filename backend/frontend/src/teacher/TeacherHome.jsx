@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
-import { CurrentTermBadge, TermCountdownWidget, requestJson } from "../AppShared";
+import { ActivitiesTodayBanner, CurrentTermBadge, TermCountdownWidget, requestJson } from "../AppShared";
 import {
   Avatar,
   CountUp,
@@ -330,6 +330,7 @@ export default function TeacherHome({ session, data = {}, isRefreshing, onTabCha
 
   return (
     <div className="ts-home">
+      <ActivitiesTodayBanner activities={data.activities_today || []} />
       <header className="ts-hero ts-reveal" style={stagger(0)}>
         <span className="ts-hero__orb ts-hero__orb--a" aria-hidden="true" />
         <span className="ts-hero__orb ts-hero__orb--b" aria-hidden="true" />

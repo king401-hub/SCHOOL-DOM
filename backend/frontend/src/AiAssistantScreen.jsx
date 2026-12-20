@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowUp, BarChart2, CalendarCheck, ChevronRight, DollarSign, FileCheck, Mic, Paperclip, RotateCcw, School, Sparkles, MessageSquare } from "lucide-react";
 import { API_BASE_URL } from "./appConstants";
 import {
+  ActivitiesTodayBanner,
   DashboardIcon,
   formatAiResetTime,
   formatAiTimeRemaining,
@@ -538,6 +539,7 @@ export default function AiAssistantScreen({ session, data, loading, error: dashb
       <div className="ai-assistant-scroll" ref={scrollRef}>
         <div className="ai-assistant-stats">
           <OngoingMeetingsBanner meetings={data?.ongoing_meetings || []} />
+          <ActivitiesTodayBanner activities={data?.activities_today || []} />
           <InactiveStudentsPanel session={session} variant="suggestion" />
           <TermCountdownWidget session={session} />
           {loading && !data ? (

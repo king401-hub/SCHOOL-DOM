@@ -10678,6 +10678,77 @@ body[data-theme="dark"] .ongoing-meeting-body small {
   color: #a7f3d0;
 }
 
+.activities-today-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.activity-today-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: 12px;
+  padding: 0.75rem 1rem;
+}
+
+.activity-today-icon {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  color: #b45309;
+}
+
+.activity-today-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-today-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.activity-today-body strong {
+  font-size: 0.92rem;
+  color: #92400e;
+}
+
+.activity-today-chip {
+  flex-shrink: 0;
+  background: #f59e0b;
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 0.15rem 0.6rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.activity-today-body p {
+  margin: 0.3rem 0 0;
+  font-size: 0.82rem;
+  color: #b45309;
+}
+
+body[data-theme="dark"] .activity-today-card {
+  background: rgba(245,158,11,0.1);
+  border-color: rgba(245,158,11,0.4);
+}
+
+body[data-theme="dark"] .activity-today-body strong {
+  color: #fcd34d;
+}
+
+body[data-theme="dark"] .activity-today-body p {
+  color: #fde68a;
+}
+
 .inactive-students-suggestion {
   display: flex;
   align-items: flex-start;

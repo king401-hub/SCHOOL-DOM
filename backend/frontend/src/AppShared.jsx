@@ -2730,6 +2730,32 @@ export function OngoingMeetingsBanner({ meetings = [] }) {
   );
 }
 
+// Admin/teacher-only "happening today" badge for SchoolActivityCalendar
+// entries whose date (or date range) covers today - see
+// _activities_today_for_user in users/app_views.py. Parents get a same-day
+// SMS about these instead (send_activity_day_parent_reminders); this banner
+// is the visual equivalent for staff who are already looking at a dashboard.
+export function ActivitiesTodayBanner({ activities = [] }) {
+  const { t } = useTranslation();
+  if (!activities.length) return null;
+  return (
+    <section className="activities-today-banner">
+      {activities.map((activity) => (
+        <div key={activity.id} className="activity-today-card">
+          <CalendarDays size={18} className="activity-today-icon" aria-hidden="true" />
+          <div className="activity-today-body">
+            <div className="activity-today-title-row">
+              <strong>{activity.title}</strong>
+              <span className="activity-today-chip">{t("Happening today")}</span>
+            </div>
+            {activity.description ? <p>{activity.description}</p> : null}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 // Flags students with no present/late attendance in INACTIVITY_WINDOW_DAYS
 // (see users/app_views.py) so an admin can suspend an account that's stopped
 // showing up without being formally withdrawn. Used both as a dismissible

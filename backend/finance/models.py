@@ -1558,6 +1558,7 @@ class SmsMessageLog(models.Model):
     TEACHER_NOTICE = "teacher_notice"
     BULK = "bulk"
     RECEIPT = "receipt"
+    ACTIVITY = "activity"
     OTHER = "other"
     CATEGORY_CHOICES = [
         (ATTENDANCE, "Attendance"),
@@ -1568,6 +1569,7 @@ class SmsMessageLog(models.Model):
         (TEACHER_NOTICE, "Teacher Notice"),
         (BULK, "Bulk Message"),
         (RECEIPT, "Payment Receipt"),
+        (ACTIVITY, "School Activity"),
         (OTHER, "Other"),
     ]
     QUEUED = "queued"

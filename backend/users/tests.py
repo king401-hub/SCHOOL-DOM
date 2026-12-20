@@ -5877,6 +5877,194 @@ class AutomaticInactivityFollowUpSmsTests(TestCase):
         mock_send.assert_not_called()
 
 
+class ActivityDayParentReminderSmsTests(TestCase):
+    """The daily job (users.app_views.send_activity_day_parent_reminders, run
+    via `manage.py send_activity_day_reminders`) texts every distinct guardian
+    phone once per school activity whose date (or date range) covers today -
+    never twice for siblings sharing a phone, and never twice for the same
+    activity even if the job runs again later that day."""
+
+    def setUp(self):
+        self.school = SchoolTenant.objects.create(
+            name="Activity Reminder School", schema_name="activity_reminder_school", is_active=True,
+        )
+        self.legacy_tenant = Tenant.objects.create(name=self.school.name, slug=self.school.schema_name)
+        self.classroom = Class.objects.create(name="Grade 4", section="A", tenant=self.legacy_tenant)
+        self.today = timezone.localdate()
+
+        def _make_student(email, student_id, guardian_phone, guardian_name="Guardian"):
+            user = User.objects.create_user(
+                email=email, password="StudentPass123", first_name="Activity", last_name="Student",
+                role="student", tenant=self.school, is_active=True, is_verified=True,
+            )
+            return StudentProfile.objects.create(
+                user=user, student_id=student_id, admission_number=f"ADM-{student_id}",
+                admission_date=self.today - timedelta(days=60), guardian_name=guardian_name,
+                guardian_phone=guardian_phone, guardian_relation="Parent", current_class=self.classroom,
+            )
+
+        self.profile_a = _make_student("actparentA@school.edu", "STU-ACT-1", "+15550005551", "Mrs A")
+        # Sibling sharing the same guardian phone as profile_a - must only be texted once.
+        self.profile_b = _make_student("actparentB@school.edu", "STU-ACT-2", "+15550005551", "Mrs A")
+        self.profile_c = _make_student("actparentC@school.edu", "STU-ACT-3", "+15550005553", "Mr C")
+
+        from academic.models import SchoolActivityCalendar
+
+        self.todays_activity = SchoolActivityCalendar.objects.create(
+            tenant=self.legacy_tenant, title="Sports Day", month=self.today.month, year=self.today.year,
+            activity_date=self.today,
+        )
+        self.future_activity = SchoolActivityCalendar.objects.create(
+            tenant=self.legacy_tenant, title="Future Fair", month=self.today.month, year=self.today.year,
+            activity_date=self.today + timedelta(days=5),
+        )
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_texts_each_distinct_guardian_once_for_todays_activity(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_activity_day_parent_reminders
+
+        get_or_create_sms_wallet(self.school)
+        sent = send_activity_day_parent_reminders(self.school)
+
+        self.assertEqual(sent, 2)
+        self.assertEqual(mock_send.call_count, 2)
+        called_phones = {call_args[0][0] for call_args in mock_send.call_args_list}
+        self.assertEqual(
+            called_phones,
+            {normalize_phone_number("+15550005551"), normalize_phone_number("+15550005553")},
+        )
+        sent_message = next(
+            call_args[0][1] for call_args in mock_send.call_args_list
+            if call_args[0][0] == normalize_phone_number("+15550005553")
+        )
+        self.assertIn("Sports Day", sent_message)
+        self.assertIn(self.school.name, sent_message)
+        self.assertIn("Mr C", sent_message)
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_does_not_text_about_an_activity_that_has_not_started_yet(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_activity_day_parent_reminders
+
+        get_or_create_sms_wallet(self.school)
+        send_activity_day_parent_reminders(self.school)
+
+        sent_messages = [call_args[0][1] for call_args in mock_send.call_args_list]
+        self.assertFalse(any("Future Fair" in message for message in sent_messages))
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_running_again_the_same_day_does_not_double_text(self, mock_send):
+        mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+        from users.app_views import send_activity_day_parent_reminders
+
+        get_or_create_sms_wallet(self.school)
+        self.assertEqual(send_activity_day_parent_reminders(self.school), 2)
+        mock_send.reset_mock()
+
+        self.assertEqual(send_activity_day_parent_reminders(self.school), 0)
+        mock_send.assert_not_called()
+
+    @patch("finance.services._dispatch_wallet_sms")
+    def test_a_oneoff_broadcast_sharing_the_reminder_log_blocks_the_daily_job_too(self, mock_send):
+        """A one-off send (e.g. the Christmas broadcast) that logs its own
+        ActivityReminderLog row for the same (tenant, title, date) must stop
+        this daily job from texting parents about that same activity again."""
+        from academic.models import ActivityReminderLog
+        from users.app_views import send_activity_day_parent_reminders
+
+        get_or_create_sms_wallet(self.school)
+        ActivityReminderLog.objects.create(
+            tenant=self.legacy_tenant, title="Sports Day", activity_date=self.today, recipients_sent=2,
+        )
+
+        sent = send_activity_day_parent_reminders(self.school)
+        self.assertEqual(sent, 0)
+        mock_send.assert_not_called()
+
+
+class ActivitiesTodayDashboardBadgeTests(TestCase):
+    """The admin and teacher dashboards surface a "happening today" badge
+    for any SchoolActivityCalendar entry whose date (or date range) covers
+    today (_activities_today_for_user) - the visual counterpart to the
+    parent SMS sent by send_activity_day_parent_reminders. The student
+    dashboard intentionally does not get this field."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.school = SchoolTenant.objects.create(
+            name="Activity Badge School", schema_name="activity_badge_school", is_active=True,
+        )
+        self.legacy_tenant = Tenant.objects.create(name=self.school.name, slug=self.school.schema_name)
+        self.today = timezone.localdate()
+
+        self.admin_user = User.objects.create_user(
+            email="admin@activity-badge.edu", password="AdminPass123", first_name="Alex", last_name="Admin",
+            role="school_admin", tenant=self.school, is_active=True, is_verified=True,
+        )
+        self.teacher_user = User.objects.create_user(
+            email="teacher@activity-badge.edu", password="TeacherPass123", first_name="Taylor", last_name="Teacher",
+            role="teacher", tenant=self.school, is_active=True, is_verified=True,
+        )
+        TeacherProfile.objects.create(
+            user=self.teacher_user, employee_id="TCH-BADGE-1", qualification="B.Ed",
+            specialization="General", years_of_experience=3, hire_date=self.today,
+            employment_type="full_time", emergency_contact_name="Guardian Contact",
+            emergency_contact_phone="+15554443322", emergency_contact_relation="Sibling",
+        )
+        self.student_user = User.objects.create_user(
+            email="student@activity-badge.edu", password="StudentPass123", first_name="Stu", last_name="Dent",
+            role="student", tenant=self.school, is_active=True, is_verified=True,
+        )
+        StudentProfile.objects.create(
+            user=self.student_user, student_id="STU-BADGE-1", admission_number="ADM-BADGE-1",
+            admission_date=self.today - timedelta(days=60), guardian_name="Guardian",
+            guardian_phone="+15550009999", guardian_relation="Parent",
+        )
+
+        from academic.models import SchoolActivityCalendar
+
+        self.todays_activity = SchoolActivityCalendar.objects.create(
+            tenant=self.legacy_tenant, title="Sports Day", month=self.today.month, year=self.today.year,
+            activity_date=self.today, description="Annual inter-house sports competition.",
+        )
+        SchoolActivityCalendar.objects.create(
+            tenant=self.legacy_tenant, title="Future Fair", month=self.today.month, year=self.today.year,
+            activity_date=self.today + timedelta(days=5),
+        )
+
+    def test_admin_dashboard_lists_todays_activity(self):
+        self.client.force_authenticate(user=self.admin_user)
+        response = self.client.get("/api/app/dashboard/")
+
+        self.assertEqual(response.status_code, 200)
+        titles = [item["title"] for item in response.data["activities_today"]]
+        self.assertEqual(titles, ["Sports Day"])
+        self.assertEqual(response.data["activities_today"][0]["description"], "Annual inter-house sports competition.")
+
+    def test_teacher_dashboard_lists_todays_activity(self):
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.get("/api/app/teacher/dashboard/")
+
+        self.assertEqual(response.status_code, 200)
+        titles = [item["title"] for item in response.data["activities_today"]]
+        self.assertEqual(titles, ["Sports Day"])
+
+    def test_activities_today_excludes_an_activity_that_has_not_started_yet(self):
+        self.client.force_authenticate(user=self.admin_user)
+        response = self.client.get("/api/app/dashboard/")
+
+        titles = [item["title"] for item in response.data["activities_today"]]
+        self.assertNotIn("Future Fair", titles)
+
+    def test_student_dashboard_has_no_activities_today_field(self):
+        self.client.force_authenticate(user=self.student_user)
+        response = self.client.get("/api/app/student/dashboard/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("activities_today", response.data)
+
+
 class TeacherClassSubjectEligibilityTests(TestCase):
     """Lesson planning and grading must agree on which (class, subject)
     pairs a teacher can actually touch - assigned to the class AND teaching

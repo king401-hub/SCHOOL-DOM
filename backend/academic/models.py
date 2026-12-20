@@ -292,6 +292,30 @@ class SchoolActivityCalendar(TenantAwareModel, TimeStampedModel):
     def __str__(self):
         return f"{self.title} - {self.month}/{self.year or ''}"
 
+
+class ActivityReminderLog(TenantAwareModel, TimeStampedModel):
+    """Marks that the day-of parent SMS for a specific school activity has
+    already gone out. Keyed by the activity's natural identity (tenant,
+    title, activity_date) rather than a flag on SchoolActivityCalendar
+    itself, because saving the activity calendar (see app_views's
+    activity_calendar handling) deletes and bulk_creates every row for the
+    tenant - including ones that did not change - so a flag on that model
+    would get silently wiped and risk a duplicate same-day send. Shared by
+    both the daily reminder cron and any one-off broadcast for the same
+    activity (e.g. a manually sent Christmas message), so the cron does not
+    also re-text parents who already got the one-off version that day."""
+    title = models.CharField(max_length=200)
+    activity_date = models.DateField()
+    recipients_sent = models.PositiveIntegerField(default=0)
+    sent_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("tenant", "title", "activity_date")
+
+    def __str__(self):
+        return f"{self.title} @ {self.activity_date} ({self.tenant})"
+
+
 class Subject(TenantAwareModel, TimeStampedModel):
     name = models.CharField(max_length=100)
     code = models.CharField(max_length=20)
