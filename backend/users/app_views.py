@@ -64,6 +64,7 @@ from academic.models import (
     AFFECTIVE_TRAITS,
     PSYCHOMOTOR_SKILLS,
     check_and_advance_term_transition,
+    attendance_window_open,
     StudentClassPromotion,
     SchoolActivityCalendar,
     ActivityReminderLog,
@@ -13889,6 +13890,12 @@ def teacher_mark_student_attendance(request):
     tenant_obj = _tenant_for_model(AttendanceRecord, user)
     school_name = user.tenant.name if user.tenant else "School"
 
+    if not attendance_window_open(tenant_obj, attendance_date):
+        return Response(
+            {"success": False, "message": "Attendance is paused - the term covering this date has ended. It resumes once the next term starts."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     if clock_action:
         try:
             attendance, action, message = _record_attendance_clock(
@@ -16341,6 +16348,11 @@ def _record_attendance_clock(
     Raises AttendanceClockError when the action cannot apply, so callers can turn
     it straight into a 400 rather than silently recording the wrong thing.
     """
+    if not attendance_window_open(tenant_obj, attendance_date):
+        raise AttendanceClockError(
+            "Attendance is paused - the term covering this date has ended. "
+            "It resumes once the next term starts."
+        )
     now = occurred_at or timezone.now()
     requested_action = str(requested_action or "").strip().lower()
     if requested_action and requested_action not in ATTENDANCE_CLOCK_ACTIONS:

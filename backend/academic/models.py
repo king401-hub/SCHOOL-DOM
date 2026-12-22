@@ -85,6 +85,37 @@ def sync_implicit_term_for_non_k12_year(academic_year):
     return term
 
 
+def attendance_window_open(legacy_tenant, date):
+    """False only when `legacy_tenant` is a K-12 school and `date` falls in
+    a gap between terms - its most recent term already ended and the next
+    one (if any) hasn't started yet, e.g. a holiday nobody has set up a
+    Term for. Used to stop attendance marking (the mark_absentees cron,
+    RFID/FaceGate clock-ins, and manual teacher marking) from running
+    during that gap - see users.app_views._record_attendance_clock,
+    users.app_views.teacher_mark_student_attendance and
+    rfid_attendance.services.mark_schoolgate_absentees.
+
+    Checked by each Term's own date range rather than Term.is_active, which
+    only flips when check_and_advance_term_transition runs (an admin
+    dashboard load, or the nightly Celery sweep academic.tasks.advance_terms
+    - not confirmed to actually run in production, see
+    [[project-no-celery-in-production]]) and so can stay stale for however
+    long nobody has opened the dashboard; a term that ended overnight would
+    otherwise still look "active" to the early-morning attendance cron.
+
+    Always True for a non-K12 school (its one Term per AcademicYear IS the
+    whole session - see sync_implicit_term_for_non_k12_year) and for a K12
+    school with no Term rows at all yet (onboarding, not a holiday - not
+    this function's job to enforce setup order)."""
+    if not legacy_tenant:
+        return True
+    if _is_non_k12_legacy_tenant(legacy_tenant):
+        return True
+    if not Term.objects.filter(tenant=legacy_tenant).exists():
+        return True
+    return Term.objects.filter(tenant=legacy_tenant, start_date__lte=date, end_date__gte=date).exists()
+
+
 class TermTransitionState(TenantAwareModel, TimeStampedModel):
     """One row per school, tracking a term/session boundary the nightly
     advance_terms task just crossed. School-wide (not per-admin-user):

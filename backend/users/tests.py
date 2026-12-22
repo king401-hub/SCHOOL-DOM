@@ -5032,6 +5032,69 @@ class AttendanceAndPromptTests(TestCase):
         self.assertEqual(str(record.longitude), "3.3792057")
         self.assertEqual(record.location_address, "Lagos, Nigeria")
 
+    def test_teacher_cannot_mark_attendance_once_the_k12_term_has_ended(self):
+        today = timezone.localdate()
+        Term.objects.create(
+            tenant=self.legacy_tenant, name="First Term",
+            start_date=today - timedelta(days=120), end_date=today - timedelta(days=1), is_active=True,
+        )
+
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.post(
+            "/api/app/attendance/teacher-mark/",
+            data={"student_id": "STU-ATT-1", "class_id": self.classroom.id, "status": "present"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(AttendanceRecord.objects.filter(student=self.student_user, date=today).exists())
+
+    def test_teacher_can_still_mark_attendance_while_a_term_covers_today(self):
+        today = timezone.localdate()
+        Term.objects.create(
+            tenant=self.legacy_tenant, name="First Term",
+            start_date=today - timedelta(days=30), end_date=today + timedelta(days=30), is_active=True,
+        )
+
+        self.client.force_authenticate(user=self.teacher_user)
+        response = self.client.post(
+            "/api/app/attendance/teacher-mark/",
+            data={"student_id": "STU-ATT-1", "class_id": self.classroom.id, "status": "present"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(AttendanceRecord.objects.filter(student=self.student_user, date=today).exists())
+
+    def test_record_attendance_clock_blocks_k12_clock_in_once_term_has_ended(self):
+        """_record_attendance_clock is the one shared choke point behind
+        every clock-based attendance path (RFID gate, FaceGate, the staff
+        ID-card scan, and this teacher clock-action) - called directly here
+        so the guard is proven for all of them, not just whichever caller
+        happens to have its own earlier check too."""
+        from users.app_views import AttendanceClockError, _record_attendance_clock
+
+        today = timezone.localdate()
+        Term.objects.create(
+            tenant=self.legacy_tenant, name="First Term",
+            start_date=today - timedelta(days=120), end_date=today - timedelta(days=1), is_active=True,
+        )
+        student_profile = StudentProfile.objects.get(user=self.student_user)
+        location = {"latitude": None, "longitude": None, "accuracy": None, "address": "", "device_info": ""}
+
+        with self.assertRaises(AttendanceClockError):
+            _record_attendance_clock(
+                student_user=self.student_user,
+                student_profile=student_profile,
+                tenant_obj=self.legacy_tenant,
+                actor=self.teacher_user,
+                location=location,
+                attendance_date=today,
+                requested_action="clock_in",
+                school_name=self.school.name,
+            )
+        self.assertFalse(AttendanceRecord.objects.filter(student=self.student_user, date=today).exists())
+
     def test_teacher_id_card_scan_attendance_does_not_require_geo_location(self):
         student_profile = StudentProfile.objects.get(user=self.student_user)
         token = signing.dumps(

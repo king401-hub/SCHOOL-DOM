@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.db import IntegrityError
 from django.utils import timezone
 
-from academic.models import AttendanceRecord
+from academic.models import AttendanceRecord, attendance_window_open
 from core.schoolgate import schoolgate_current_term
 from core.tenant import SchoolTenant
 from users.models import StudentProfile, resolve_legacy_tenant_for_school
@@ -298,6 +298,10 @@ def mark_schoolgate_absentees(*, school_code='', now=None, dry_run=False):
             continue
         if school_now.time() < gate_settings.clockout_end:
             results[school.schema_name] = {'ran': False, 'reason': 'clock-out window still open', 'rows': []}
+            continue
+        legacy_tenant = resolve_legacy_tenant_for_school(school)
+        if not attendance_window_open(legacy_tenant, school_now.date()):
+            results[school.schema_name] = {'ran': False, 'reason': 'term has ended (K-12 only)', 'rows': []}
             continue
         rows = mark_absent_students_for_school(school, today=school_now.date(), dry_run=dry_run)
         results[school.schema_name] = {'ran': True, 'reason': '', 'rows': rows}

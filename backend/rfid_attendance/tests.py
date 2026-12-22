@@ -949,3 +949,78 @@ class MarkSchoolgateAbsenteesTestCase(TestCase):
 
         self.assertEqual(second[self.school.schema_name]["rows"], [])
         self.assertEqual(AttendanceRecord.objects.filter(student=self.student_no_scan).count(), 1)
+
+    def _legacy_tenant(self):
+        from tenants.models import Tenant
+
+        return Tenant.objects.create(slug=self.school.schema_name, name=self.school.name)
+
+    def test_k12_school_is_left_alone_once_its_term_has_ended(self):
+        from academic.models import Term
+        from .services import mark_schoolgate_absentees
+
+        legacy_tenant = self._legacy_tenant()
+        Term.objects.create(
+            tenant=legacy_tenant, name="First Term",
+            start_date=datetime.date(2024, 1, 1), end_date=datetime.date(2024, 8, 30), is_active=True,
+        )
+
+        results = mark_schoolgate_absentees(school_code=self.school.schema_name, now=self.MONDAY_UTC_NOON)
+
+        result = results[self.school.schema_name]
+        self.assertFalse(result["ran"])
+        self.assertEqual(result["reason"], "term has ended (K-12 only)")
+        self.assertFalse(AttendanceRecord.objects.filter(student=self.student_no_scan).exists())
+
+    def test_k12_school_still_marked_absent_while_a_term_covers_today(self):
+        from academic.models import Term
+        from .services import mark_schoolgate_absentees
+
+        legacy_tenant = self._legacy_tenant()
+        Term.objects.create(
+            tenant=legacy_tenant, name="First Term",
+            start_date=datetime.date(2024, 8, 1), end_date=datetime.date(2024, 12, 1), is_active=True,
+        )
+
+        results = mark_schoolgate_absentees(school_code=self.school.schema_name, now=self.MONDAY_UTC_NOON)
+
+        result = results[self.school.schema_name]
+        self.assertTrue(result["ran"], result["reason"])
+        self.assertEqual(
+            {row["profile"].user_id: row["outcome"] for row in result["rows"]},
+            {self.student_no_scan.id: "marked_absent"},
+        )
+
+    def test_non_k12_school_keeps_marking_absent_even_between_terms(self):
+        """The term-end pause is K-12 only - a non-K12 school's implicit
+        session-long Term wouldn't normally leave a gap like this, but if
+        one somehow exists it must not pause SchoolGate for a non-K12
+        school either way."""
+        from core.tenant import SchoolTenant
+        from academic.models import Term
+        from .services import mark_schoolgate_absentees
+
+        non_k12_school = SchoolTenant.objects.create(
+            name="Non K12 Gate School", schema_name="non_k12_gate_school", school_type=SchoolTenant.NON_K12,
+        )
+        GateSettings.objects.create(tenant=non_k12_school, clockout_end=datetime.time(13, 0))
+        student = self._make_student("Non K Student", "STU-NK-001", "ADM-NK-001")
+        student.tenant = non_k12_school
+        student.save(update_fields=["tenant"])
+
+        from tenants.models import Tenant
+
+        legacy_tenant = Tenant.objects.create(slug=non_k12_school.schema_name, name=non_k12_school.name)
+        Term.objects.create(
+            tenant=legacy_tenant, name="Ended Session",
+            start_date=datetime.date(2024, 1, 1), end_date=datetime.date(2024, 8, 30), is_active=True,
+        )
+
+        results = mark_schoolgate_absentees(school_code=non_k12_school.schema_name, now=self.MONDAY_UTC_NOON)
+
+        result = results[non_k12_school.schema_name]
+        self.assertTrue(result["ran"], result["reason"])
+        self.assertEqual(
+            {row["profile"].user_id: row["outcome"] for row in result["rows"]},
+            {student.id: "marked_absent"},
+        )
