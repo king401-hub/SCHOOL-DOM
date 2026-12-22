@@ -5424,6 +5424,31 @@ class AttendanceAndPromptTests(TestCase):
         log = SmsMessageLog.objects.get(category=SmsMessageLog.ATTENDANCE)
         self.assertEqual(log.recipient_phone, "+15550009999")
 
+    def test_marking_absent_never_sends_a_parent_sms(self):
+        """Absent is the one status that must never text a parent, and must
+        never bill the wallet either - see
+        users.app_views._notify_parents_on_attendance."""
+        wallet = get_or_create_sms_wallet(self.school)
+        wallet.balance = 10
+        wallet.save(update_fields=["balance", "updated_at"])
+
+        self.client.force_authenticate(user=self.teacher_user)
+
+        with patch("finance.services._dispatch_wallet_sms") as mock_send, \
+                patch("users.app_views.threading.Thread", self._ImmediateThread):
+            mock_send.return_value = {"response": {"status": "SUCCESS", "totalsent": 1, "cost": 4}}
+            response = self.client.post(
+                "/api/app/attendance/teacher-mark/",
+                data={"student_id": "STU-ATT-1", "status": "absent"},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.balance, 10)
+        mock_send.assert_not_called()
+        self.assertFalse(SmsMessageLog.objects.filter(category=SmsMessageLog.ATTENDANCE).exists())
+
     def test_performance_heatmap_loads_with_attendance_records_present(self):
         """The heatmap selects AttendanceRecord, so it breaks the moment that
         table's columns and the model disagree - which is what an unapplied

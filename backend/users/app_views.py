@@ -16516,7 +16516,14 @@ def _notify_parents_on_attendance(
     should charge a wallet SMS per student" was asking for. Kids Monitor
     still gates its own separate features; it just no longer decides whether
     this particular text is free.
+
+    An "absent" status never sends anything - a product decision to stop
+    the marked-absent text entirely (every other status/event still sends
+    as before), covering every caller: the mark_absentees cron, manual
+    teacher marking, and the shared clock helper.
     """
+    if attendance_status == "absent":
+        return
     try:
         student_profile = student_user.student_profile
     except Exception:
