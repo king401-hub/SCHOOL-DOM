@@ -258,7 +258,11 @@ class CreateSchoolSerializer(serializers.Serializer):
 
     school_name = serializers.CharField(max_length=255)
     school_code = serializers.CharField(max_length=63, required=False, allow_blank=True)
-    email = serializers.EmailField(required=False, allow_blank=True)
+    # Required - a school with no contact email is unreachable and
+    # unverifiable, and this endpoint is public/unauthenticated, hands out 50
+    # free activation credits per call, and previously let it be skipped
+    # entirely (see [[project-ghost-school-signup-gap]]).
+    email = serializers.EmailField()
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
     address = serializers.CharField(required=False, allow_blank=True)
     school_type = serializers.ChoiceField(

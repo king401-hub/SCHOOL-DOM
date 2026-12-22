@@ -181,6 +181,7 @@ class SchoolRegistrationCreditTests(TestCase):
             data={
                 "school_name": "Default Tier Academy",
                 "school_code": "default_tier_academy",
+                "email": "admin@defaulttier.test",
             },
             format="json",
         )
@@ -276,6 +277,180 @@ class SchoolRegistrationCreditTests(TestCase):
         self.assertEqual(second.status_code, 201, second.data)
         self.assertNotEqual(second.data["school"]["school_code"], completed_school.schema_name)
         self.assertEqual(SchoolTenant.objects.filter(email__iexact="completed.admin@school.test").count(), 2)
+
+
+class CreateSchoolRequiresContactEmailTests(TestCase):
+    """create-school is public/unauthenticated and hands out 50 free
+    activation credits per call with no verification step - a blank email
+    used to let a tenant get created with no way to ever reach whoever
+    signed it up, and no way for anyone to claim/complete it later. See
+    [[project-ghost-school-signup-gap]]."""
+
+    def setUp(self):
+        from django.core.cache import cache as django_cache
+        django_cache.clear()
+        self.client = APIClient()
+
+    def test_create_school_without_email_is_rejected(self):
+        response = self.client.post(
+            "/api/auth/create-school/",
+            data={"school_name": "No Email Academy", "school_code": "no_email_academy"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.data["errors"])
+        self.assertFalse(SchoolTenant.objects.filter(schema_name="no_email_academy").exists())
+
+    def test_create_school_with_blank_email_is_rejected(self):
+        response = self.client.post(
+            "/api/auth/create-school/",
+            data={"school_name": "Blank Email Academy", "school_code": "blank_email_academy", "email": ""},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.data["errors"])
+        self.assertFalse(SchoolTenant.objects.filter(schema_name="blank_email_academy").exists())
+
+    def test_create_school_with_malformed_email_is_rejected(self):
+        response = self.client.post(
+            "/api/auth/create-school/",
+            data={"school_name": "Bad Email Academy", "school_code": "bad_email_academy", "email": "not-an-email"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.data["errors"])
+        self.assertFalse(SchoolTenant.objects.filter(schema_name="bad_email_academy").exists())
+
+
+class CreateSchoolRateThrottleTests(TestCase):
+    """create-school needs no verified email/phone yet and hands out 50 free
+    activation credits per call - it gets a tighter, dedicated per-IP limit
+    on top of the shared 'auth' scope (see users.views.CreateSchoolRateThrottle)."""
+
+    def setUp(self):
+        from django.core.cache import cache as django_cache
+        django_cache.clear()
+        self.client = APIClient()
+
+    def tearDown(self):
+        from django.core.cache import cache as django_cache
+        django_cache.clear()
+
+    def test_create_school_gets_throttled_after_ten_calls_from_same_ip(self):
+        for i in range(10):
+            response = self.client.post(
+                "/api/auth/create-school/",
+                data={"school_name": f"Throttle Academy {i}", "email": f"throttle{i}@create-school-limit.test"},
+                format="json",
+            )
+            self.assertNotEqual(response.status_code, 429)
+
+        throttled = self.client.post(
+            "/api/auth/create-school/",
+            data={"school_name": "Throttle Academy 11", "email": "throttle11@create-school-limit.test"},
+            format="json",
+        )
+        self.assertEqual(throttled.status_code, 429)
+
+
+class CleanupUnclaimedSchoolsCommandTests(TestCase):
+    """See [[project-ghost-school-signup-gap]] - a school whose sign-up
+    never got past create-school (no admin user ever created) must be
+    deactivated after a grace period, but a real school, or one still
+    inside that grace period, must never be touched."""
+
+    def _run(self, **options):
+        from io import StringIO
+        from django.core.management import call_command
+
+        out = StringIO()
+        call_command("cleanup_unclaimed_schools", stdout=out, **options)
+        return out.getvalue()
+
+    def _backdate(self, school, days):
+        SchoolTenant.objects.filter(pk=school.pk).update(
+            created_on=timezone.now().date() - timedelta(days=days)
+        )
+        school.refresh_from_db()
+
+    def test_dry_run_reports_but_does_not_deactivate_an_old_unclaimed_school(self):
+        ghost = SchoolTenant.objects.create(name="Old Ghost Academy", schema_name="old_ghost_academy", is_active=True)
+        self._backdate(ghost, days=5)
+
+        output = self._run(days=2)
+
+        self.assertIn("Old Ghost Academy", output)
+        self.assertIn("Would deactivate", output)
+        ghost.refresh_from_db()
+        self.assertTrue(ghost.is_active)
+
+    def test_commit_deactivates_an_old_unclaimed_school(self):
+        ghost = SchoolTenant.objects.create(name="Deactivate Me Academy", schema_name="deactivate_me_academy", is_active=True)
+        self._backdate(ghost, days=5)
+
+        self._run(days=2, commit=True)
+
+        ghost.refresh_from_db()
+        self.assertFalse(ghost.is_active)
+
+    def test_school_still_inside_grace_period_is_left_alone(self):
+        fresh = SchoolTenant.objects.create(name="Brand New Academy", schema_name="brand_new_academy", is_active=True)
+        self._backdate(fresh, days=1)
+
+        output = self._run(days=2, commit=True)
+
+        self.assertNotIn("Brand New Academy", output)
+        fresh.refresh_from_db()
+        self.assertTrue(fresh.is_active)
+
+    def test_school_with_a_real_admin_is_never_touched_however_old(self):
+        claimed = SchoolTenant.objects.create(name="Claimed Academy", schema_name="claimed_academy", is_active=True)
+        self._backdate(claimed, days=30)
+        User.objects.create_user(
+            email="admin@claimedacademy.test", password="AdminPass123", first_name="Claimed", last_name="Admin",
+            role="school_admin", tenant=claimed, is_active=True, is_verified=True,
+        )
+
+        output = self._run(days=2, commit=True)
+
+        self.assertNotIn("Claimed Academy", output)
+        claimed.refresh_from_db()
+        self.assertTrue(claimed.is_active)
+
+    def test_already_inactive_school_is_not_reported_again(self):
+        already_off = SchoolTenant.objects.create(name="Already Off Academy", schema_name="already_off_academy", is_active=False)
+        self._backdate(already_off, days=30)
+
+        output = self._run(days=2, commit=True)
+
+        self.assertNotIn("Already Off Academy", output)
+
+    def test_a_branch_with_no_admin_of_its_own_is_flagged_but_never_deactivated(self):
+        """A branch (users.branch_views.create_branch) shares its admin's
+        login with its sibling branches instead of having a User.tenant of
+        its own - that must never be mistaken for an unclaimed sign-up."""
+        main = SchoolTenant.objects.create(name="Lakeside Prep", schema_name="lakeside_prep_main", branch_label="Main", is_active=True)
+        group = SchoolGroup.objects.create(
+            name="Lakeside Prep",
+            owner=User.objects.create_user(
+                email="owner@lakesideprep.test", password="OwnerPass123", first_name="Lake", last_name="Owner",
+                role="school_admin", tenant=main, is_active=True, is_verified=True,
+            ),
+        )
+        main.school_group = group
+        main.save(update_fields=["school_group"])
+        secondary = SchoolTenant.objects.create(
+            name="Lakeside Prep", schema_name="lakeside_prep_secondary", branch_label="Secondary",
+            school_group=group, is_active=True,
+        )
+        self._backdate(secondary, days=30)
+
+        output = self._run(days=2, commit=True)
+
+        self.assertIn("branch", output)
+        self.assertIn("Secondary", output)
+        secondary.refresh_from_db()
+        self.assertTrue(secondary.is_active, "a branch must never be auto-deactivated just for having no admin of its own")
 
 
 class SchoolWelcomeEmailTests(TestCase):

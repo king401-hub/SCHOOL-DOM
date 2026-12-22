@@ -75,6 +75,15 @@ class AuthRateThrottle(AnonRateThrottle):
     brute-force or credential-stuffing script."""
     scope = 'auth'
 
+
+class CreateSchoolRateThrottle(AnonRateThrottle):
+    """Tighter per-IP limit on top of AuthRateThrottle, just for create_school -
+    that endpoint needs no verified email/phone yet and hands out 50 free
+    activation credits per call, so the shared 20/minute 'auth' rate is far
+    too generous for it on its own."""
+    scope = 'create_school'
+
+
 class ResendVerificationView(APIView):
     def post(self, request, *args, **kwargs):
         serializer = ResendVerificationSerializer(data=request.data)
@@ -829,7 +838,7 @@ def register(request):
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
-@throttle_classes([AuthRateThrottle])
+@throttle_classes([AuthRateThrottle, CreateSchoolRateThrottle])
 def create_school(request):
     """
     Create school tenant and allocate non-conflicting schema/domain.

@@ -480,6 +480,11 @@ REST_FRAMEWORK = {
         # Shared by login/register/create-school/password-reset (see
         # users.views.AuthRateThrottle) - per-IP, not global.
         'auth': '20/minute',
+        # create-school is public, needs no verified email/phone yet, and
+        # hands out 50 free activation credits per call - 20/minute (the
+        # shared 'auth' rate) is far too generous for that; this applies on
+        # top of it (see users.views.CreateSchoolRateThrottle).
+        'create_school': '10/hour',
     },
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }

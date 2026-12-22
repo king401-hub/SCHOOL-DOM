@@ -521,7 +521,10 @@ export default function Signin({ onAuthenticated, onBack, initialMode = "signin"
     termsAccepted,
   ]);
 
-  const canCreateSchool = useMemo(() => schoolName.trim().length >= 3, [schoolName]);
+  const canCreateSchool = useMemo(
+    () => schoolName.trim().length >= 3 && /\S+@\S+\.\S+/.test(schoolEmail.trim()),
+    [schoolName, schoolEmail]
+  );
   const canRequestReset = useMemo(() => forgotEmail.trim().length > 0, [forgotEmail]);
   const canResetPassword = useMemo(
     () => resetOtpCode.trim().length === 6 && resetPassword.length >= 8 && resetPassword === resetConfirmPassword,
@@ -1124,6 +1127,7 @@ export default function Signin({ onAuthenticated, onBack, initialMode = "signin"
           value={schoolEmail}
           onChange={(event) => setSchoolEmail(event.target.value)}
           placeholder="office@school.edu"
+          required
         />
       </div>
 
