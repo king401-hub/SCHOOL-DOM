@@ -7949,3 +7949,84 @@ class CheckAndAdvanceTermTransitionClosesFinanceTests(TestCase):
 
         self.class_fee.refresh_from_db()
         self.assertFalse(self.class_fee.is_active)
+
+
+class StudentFeesByClassExportTests(TestCase):
+    """admin_student_fees_by_class_pdf/csv - the class-filterable fee export
+    added to the Student Payment Records table in AdminScreens.jsx. Must
+    reconcile with student_payment_rows (same fee_totals_by_student numbers)
+    and never leak another tenant's or another class's students into the
+    filtered download."""
+
+    def setUp(self):
+        self.school = SchoolTenant.objects.create(name="Fee Export School", schema_name="fee_export_school", is_active=True)
+        self.legacy_tenant = Tenant.objects.create(name=self.school.name, slug=self.school.schema_name)
+        self.admin = User.objects.create_user(
+            email="admin@feeexport.edu", password="AdminPass123", role="school_admin",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        self.class_a = Class.objects.create(tenant=self.legacy_tenant, name="JSS1", section="A")
+        self.class_b = Class.objects.create(tenant=self.legacy_tenant, name="JSS1", section="B")
+
+        def make_student(email, student_id, school_class):
+            user = User.objects.create_user(
+                email=email, password="StudentPass123", first_name="Stu", last_name=student_id,
+                role="student", tenant=self.school, is_active=True, is_verified=True,
+            )
+            return StudentProfile.objects.create(
+                user=user, student_id=student_id, admission_number=f"ADM-{student_id}",
+                admission_date=timezone.localdate(), guardian_name="Guardian", guardian_relation="Parent",
+                current_class=school_class,
+            )
+
+        self.student_a = make_student("pupil.a@feeexport.edu", "FEA001", self.class_a)
+        self.student_b = make_student("pupil.b@feeexport.edu", "FEB001", self.class_b)
+        ClassFee.objects.create(school_class=self.class_a, title="Tuition", amount=Decimal("5000.00"), due_date=timezone.localdate())
+        ClassFee.objects.create(school_class=self.class_b, title="Tuition", amount=Decimal("7000.00"), due_date=timezone.localdate())
+
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.admin)
+
+    def test_csv_export_with_no_class_filter_includes_every_class(self):
+        response = self.client.get("/api/finance/admin/student-fees/by-class.csv")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/csv")
+        body = response.content.decode("utf-8")
+        self.assertIn("FEA001", body)
+        self.assertIn("FEB001", body)
+        self.assertIn("5000.00", body)
+        self.assertIn("7000.00", body)
+
+    def test_csv_export_filtered_by_class_excludes_the_other_class(self):
+        response = self.client.get(f"/api/finance/admin/student-fees/by-class.csv?class_id={self.class_a.id}")
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode("utf-8")
+        self.assertIn("FEA001", body)
+        self.assertNotIn("FEB001", body)
+
+    def test_pdf_export_filtered_by_class_renders_successfully(self):
+        response = self.client.get(f"/api/finance/admin/student-fees/by-class.pdf?class_id={self.class_b.id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+
+    def test_a_non_numeric_class_id_is_a_clean_404_not_a_server_error(self):
+        response = self.client.get("/api/finance/admin/student-fees/by-class.csv?class_id=not-a-number")
+        self.assertEqual(response.status_code, 404)
+
+    def test_a_class_id_from_another_tenant_is_also_a_clean_404(self):
+        other_school = SchoolTenant.objects.create(name="Other School", schema_name="other_fee_export_school", is_active=True)
+        other_legacy_tenant = Tenant.objects.create(name=other_school.name, slug=other_school.schema_name)
+        other_class = Class.objects.create(tenant=other_legacy_tenant, name="JSS2", section="A")
+
+        response = self.client.get(f"/api/finance/admin/student-fees/by-class.csv?class_id={other_class.id}")
+        self.assertEqual(response.status_code, 404)
+
+    def test_non_finance_role_is_forbidden(self):
+        teacher = User.objects.create_user(
+            email="teacher@feeexport.edu", password="TeacherPass123", role="teacher",
+            tenant=self.school, is_active=True, is_verified=True,
+        )
+        client = APIClient()
+        client.force_authenticate(user=teacher)
+        response = client.get("/api/finance/admin/student-fees/by-class.csv")
+        self.assertEqual(response.status_code, 403)

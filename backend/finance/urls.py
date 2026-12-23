@@ -95,6 +95,8 @@ urlpatterns = [
     # EXISTING ADMIN ENDPOINTS
     # ============================================================
     path("admin/overview/", views.admin_overview, name="admin_overview"),
+    path("admin/student-fees/by-class.pdf", views.admin_student_fees_by_class_pdf, name="admin_student_fees_by_class_pdf"),
+    path("admin/student-fees/by-class.csv", views.admin_student_fees_by_class_csv, name="admin_student_fees_by_class_csv"),
     path("admin/transactions/", views.admin_finance_transactions, name="admin_finance_transactions"),
     path("admin/students/<uuid:student_id>/statement/", views.admin_student_statement, name="admin_student_statement"),
     path("admin/students/<uuid:student_id>/waivers/", views.admin_grant_fee_waiver, name="admin_grant_fee_waiver"),

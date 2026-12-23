@@ -1956,6 +1956,11 @@ function AdminFinanceScreen({
   const { term: activeTerm, year: activeYear } = useCurrentTerm(session);
   const defaultBillTitle = activeTerm?.name ? [activeTerm.name, activeYear?.name].filter(Boolean).join(" ") : "";
   const paymentRows = finance?.student_payment_rows || [];
+  const [paymentClassFilter, setPaymentClassFilter] = useState("");
+  const filteredPaymentRows = useMemo(() => {
+    if (!paymentClassFilter) return paymentRows;
+    return paymentRows.filter((row) => String(row.school_class || "") === paymentClassFilter);
+  }, [paymentRows, paymentClassFilter]);
   const creditPool = finance?.activation_credit_pool || {};
   const creditSummary = finance?.activation_credit_summary || {};
   const creditRows = finance?.activation_credit_rows || [];
@@ -2325,7 +2330,7 @@ function AdminFinanceScreen({
                   );
   const visibleClassFees = classFees.slice(0, FINANCE_TABLE_PREVIEW_COUNT);
   const visibleStudentFeeRows = studentFeeRows.slice(0, FINANCE_TABLE_PREVIEW_COUNT);
-  const visiblePaymentRows = paymentRows.slice(0, FINANCE_TABLE_PREVIEW_COUNT);
+  const visiblePaymentRows = filteredPaymentRows.slice(0, FINANCE_TABLE_PREVIEW_COUNT);
   const inactiveCreditRows = creditRows.filter((row) => !row.has_login_credit && !row.is_excluded_from_auto_deductions);
   const excludedCreditRows = creditRows.filter((row) => row.is_excluded_from_auto_deductions);
   const normalizedCreditStudentSearch = creditStudentSearch.trim().toLowerCase();
@@ -4501,14 +4506,28 @@ function AdminFinanceScreen({
               <article className="app-panel finance-record-panel">
                 <div className="mobile-section-head">
                   <h3>Student Payment Records</h3>
-                  <small>{paymentRows.length} students</small>
+                  <small>{filteredPaymentRows.length} students</small>
                 </div>
               <div className="table-scroll">
+                <div className="bill-history-filters">
+                  <select value={paymentClassFilter} onChange={(event) => setPaymentClassFilter(event.target.value)}>
+                    <option value="">All classes</option>
+                    {classOptions.map((item) => (
+                      <option key={item.id} value={String(item.id)}>{item.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <AttendanceReportExportButtons
+                  session={session}
+                  pdfEndpoint={`/api/finance/admin/student-fees/by-class.pdf${paymentClassFilter ? `?class_id=${paymentClassFilter}` : ""}`}
+                  csvEndpoint={`/api/finance/admin/student-fees/by-class.csv${paymentClassFilter ? `?class_id=${paymentClassFilter}` : ""}`}
+                  filenameBase={`student-fees-${paymentClassFilter ? (classOptions.find((item) => String(item.id) === paymentClassFilter)?.label || "class") : "all-classes"}`}
+                />
                 <table className="data-table">
                   <thead><tr><th>Student</th><th>{groupLabels.singular}</th><th>Status</th><th>Expected</th><th>Paid</th><th>Balance</th></tr></thead>
-                  <tbody>{paymentRows.length ? visiblePaymentRows.map(renderStudentPaymentRow) : <tr><td colSpan="6">No student payments found.</td></tr>}</tbody>
+                  <tbody>{filteredPaymentRows.length ? visiblePaymentRows.map(renderStudentPaymentRow) : <tr><td colSpan="6">No student payments found.</td></tr>}</tbody>
                 </table>
-                {renderFinanceMoreButton("studentPayments", paymentRows.length)}
+                {renderFinanceMoreButton("studentPayments", filteredPaymentRows.length)}
               </div>
               </article>
             ) : null}

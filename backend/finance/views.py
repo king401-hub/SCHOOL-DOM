@@ -1,10 +1,12 @@
 """API endpoints for wallet and fee management."""
 from decimal import Decimal
+import csv
 import hashlib
 import hmac
 from hmac import compare_digest
 from datetime import date, datetime
 from html import escape
+import io
 import logging
 import re
 
@@ -14,6 +16,7 @@ from django.db import OperationalError, ProgrammingError, transaction
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.utils.text import slugify
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
@@ -818,6 +821,7 @@ def _admin_finance_snapshot(user, request=None):
                 "admission_number": student.admission_number or "",
                 "student_email": student.user.email,
                 "class_name": _class_label(student.current_class),
+                "school_class": str(student.current_class_id) if student.current_class_id else "",
                 "payment_reference": payment_reference.code,
                 "payment_status": payment_status,
                 "expected_amount": expected_for_student,
@@ -961,6 +965,178 @@ def _student_paid_ratio_for_snapshot(expected, paid):
     if not expected:
         return Decimal("0.00")
     return min(Decimal("1.00"), Decimal(paid) / Decimal(expected))
+
+
+def _student_fee_rows_for_class_export(user, class_id=None):
+    """Same per-student (expected, paid, balance, status) numbers as
+    student_payment_rows in _admin_finance_snapshot, computed directly from
+    fee_totals_by_student rather than going through that whole snapshot -
+    the snapshot also syncs class fees, generates due subscription invoices
+    and creates missing activation-credit/payment-reference rows as a side
+    effect, none of which a read-only PDF/CSV export should trigger just by
+    being downloaded."""
+    students_qs = (
+        StudentProfile.objects.select_related("user", "current_class")
+        .filter(user__tenant=user.tenant, user__is_active=True)
+    )
+    if class_id:
+        students_qs = students_qs.filter(current_class_id=class_id)
+    students = list(students_qs.order_by("current_class__name", "current_class__section", "user__last_name", "user__first_name"))
+
+    class_ids = list({student.current_class_id for student in students if student.current_class_id})
+    per_student_fee_totals, _fee_data = fee_totals_by_student(students, class_ids)
+
+    rows = []
+    for student in students:
+        expected_for_student, paid_for_student = per_student_fee_totals.get(
+            student.id, (Decimal("0.00"), Decimal("0.00"))
+        )
+        remaining = max(expected_for_student - paid_for_student, Decimal("0.00"))
+        if expected_for_student <= 0:
+            payment_status = "unassigned"
+        elif remaining <= 0:
+            payment_status = "paid"
+        elif paid_for_student > 0:
+            payment_status = "partial"
+        else:
+            payment_status = "pending"
+        rows.append(
+            {
+                "name": student.user.get_full_name() or student.user.email,
+                "student_id": student.student_id or student.admission_number or "",
+                "class_name": _class_label(student.current_class),
+                "payment_status": payment_status,
+                "expected_amount": expected_for_student,
+                "amount_paid": paid_for_student,
+                "remaining_balance": remaining,
+            }
+        )
+    return rows
+
+
+def _student_fees_export_pdf_response(html, filename):
+    from finance.pdf import render_html_to_pdf
+    try:
+        pdf = render_html_to_pdf(html)
+    except Exception:
+        logger.exception("Student fees PDF could not be rendered")
+        return HttpResponse("The PDF could not be generated right now.", status=503)
+    response = HttpResponse(pdf, content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="{filename}"'
+    return response
+
+
+def _student_fees_export_csv_response(rows, filename):
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Student", "Student ID", "Class", "Status", "Expected", "Paid", "Balance"])
+    for row in rows:
+        writer.writerow(
+            [
+                row["name"],
+                row["student_id"],
+                row["class_name"],
+                row["payment_status"],
+                row["expected_amount"],
+                row["amount_paid"],
+                row["remaining_balance"],
+            ]
+        )
+    response = HttpResponse(output.getvalue(), content_type="text/csv")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+_STUDENT_FEES_EXPORT_CSS = """
+body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 24px; }
+.report-header { display: flex; align-items: center; gap: 16px; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 18px; }
+.report-header img { width: 56px; height: 56px; object-fit: contain; border-radius: 8px; }
+.report-header h1 { font-size: 1.3rem; margin: 0; }
+.report-header p { margin: 2px 0 0; color: #64748b; font-size: 0.85rem; }
+.report-meta { color: #64748b; font-size: 0.8rem; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 0.82rem; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
+th { background: #f8fafc; color: #334155; }
+td.amount, th.amount { text-align: right; }
+"""
+
+
+def _student_fees_export_html(user, request, rows, class_label):
+    from users.app_views import _school_identity_payload
+
+    school = _school_identity_payload(user.tenant, request)
+    logo_html = f'<img src="{escape(school["logo"])}" alt="">' if school.get("logo") else ""
+    generated_at = timezone.localtime().strftime("%d %b %Y, %I:%M %p").lstrip("0")
+    body_rows = "".join(
+        f"<tr><td>{escape(row['name'])}</td><td>{escape(row['student_id'])}</td>"
+        f"<td>{escape(row['class_name'])}</td><td>{escape(row['payment_status'].title())}</td>"
+        f"<td class='amount'>{row['expected_amount']:,.2f}</td><td class='amount'>{row['amount_paid']:,.2f}</td>"
+        f"<td class='amount'>{row['remaining_balance']:,.2f}</td></tr>"
+        for row in rows
+    )
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"><style>{_STUDENT_FEES_EXPORT_CSS}</style></head>
+<body>
+  <div class="report-header">
+    {logo_html}
+    <div>
+      <h1>{escape(school["name"])}</h1>
+      <p>Student Fees - {escape(class_label)}</p>
+    </div>
+  </div>
+  <div class="report-meta">Generated {escape(generated_at)}</div>
+  <table>
+    <thead><tr><th>Student</th><th>Student ID</th><th>Class</th><th>Status</th>
+    <th class="amount">Expected</th><th class="amount">Paid</th><th class="amount">Balance</th></tr></thead>
+    <tbody>{body_rows}</tbody>
+  </table>
+</body></html>"""
+
+
+def _resolve_class_filter_for_export(user, request):
+    """Returns (class_id_or_None, class_label, error_response_or_None).
+    class_id is only ever a digit string that belongs to this user's own
+    tenant - never passed to the DB unvalidated - since Class.id is a plain
+    AutoField and an unvalidated non-numeric value would raise a ValueError
+    deep inside the ORM instead of a clean 404."""
+    raw_class_id = request.query_params.get("class_id") or ""
+    if not raw_class_id:
+        return None, "All Classes", None
+    if not raw_class_id.isdigit():
+        return None, None, Response({"success": False, "message": "Class not found."}, status=status.HTTP_404_NOT_FOUND)
+    school_class = _classes_for_user(user).filter(id=raw_class_id).first()
+    if not school_class:
+        return None, None, Response({"success": False, "message": "Class not found."}, status=status.HTTP_404_NOT_FOUND)
+    return school_class.id, _class_label(school_class), None
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def admin_student_fees_by_class_pdf(request):
+    user = request.user
+    if user.role not in FINANCE_ROLES:
+        return Response({"success": False, "message": "Finance access required."}, status=status.HTTP_403_FORBIDDEN)
+    class_id, class_label, error = _resolve_class_filter_for_export(user, request)
+    if error:
+        return error
+    rows = _student_fee_rows_for_class_export(user, class_id=class_id)
+    html = _student_fees_export_html(user, request, rows, class_label)
+    filename = f"SchoolDom-Student-Fees-{slugify(class_label) or 'all-classes'}.pdf"
+    return _student_fees_export_pdf_response(html, filename)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def admin_student_fees_by_class_csv(request):
+    user = request.user
+    if user.role not in FINANCE_ROLES:
+        return Response({"success": False, "message": "Finance access required."}, status=status.HTTP_403_FORBIDDEN)
+    class_id, class_label, error = _resolve_class_filter_for_export(user, request)
+    if error:
+        return error
+    rows = _student_fee_rows_for_class_export(user, class_id=class_id)
+    filename = f"student-fees-{slugify(class_label) or 'all-classes'}.csv"
+    return _student_fees_export_csv_response(rows, filename)
 
 
 def _get_parent_virtual_account_for_student(user):
