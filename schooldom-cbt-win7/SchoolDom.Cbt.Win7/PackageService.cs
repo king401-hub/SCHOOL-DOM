@@ -54,9 +54,11 @@ namespace SchoolDom.Cbt.Win7
             var exams = ToList(root.ContainsKey("exams") ? root["exams"] : null);
             if (exams.Count == 0 && root.ContainsKey("published_exams")) exams = ToList(root["published_exams"]);
             var students = ToList(root.ContainsKey("students") ? root["students"] : null);
+            var examGroups = ToList(root.ContainsKey("exam_groups") ? root["exam_groups"] : null);
             var fallbackHash = string.IsNullOrWhiteSpace(fallbackPin) ? "" : JsonUtil.Sha256(fallbackPin.Trim());
             _store.State.Exams.Clear();
             _store.State.Students.Clear();
+            _store.State.ExamGroups.Clear();
             _store.State.ActivePackageId = GetText(root, "package_id", JsonUtil.Sha256(json + JsonUtil.IsoNow()));
             _store.State.PackageGeneratedAt = GetText(root, "generated_at", "");
             _store.State.PackageLockedAt = JsonUtil.IsoNow();
@@ -134,7 +136,8 @@ namespace SchoolDom.Cbt.Win7
                     Instructions = FirstText(row, "instructions"),
                     PinHash = FirstText(row, "offline_pin_hash", "pin_sha256"),
                     ShuffleQuestions = GetBool(row, "shuffle_questions", false),
-                    InterfaceStyle = FirstText(row, "interface_style")
+                    InterfaceStyle = FirstText(row, "interface_style"),
+                    GroupId = FirstText(row, "group_id")
                 };
                 if (string.IsNullOrWhiteSpace(exam.PinHash)) exam.PinHash = fallbackHash;
                 if (string.IsNullOrWhiteSpace(exam.InterfaceStyle)) exam.InterfaceStyle = "classic";
@@ -145,6 +148,34 @@ namespace SchoolDom.Cbt.Win7
                     exam.Questions.Add(ParseQuestion(q));
                 }
                 if (exam.Id.Length > 0 && exam.Questions.Count > 0) _store.State.Exams.Add(exam);
+            }
+
+            foreach (var groupObj in examGroups)
+            {
+                var row = groupObj as Dictionary<string, object>;
+                if (row == null) continue;
+                var groupId = FirstText(row, "id");
+                if (groupId.Length == 0) continue;
+                int? durationMinutes = null;
+                if (row.ContainsKey("duration_minutes") && row["duration_minutes"] != null)
+                {
+                    durationMinutes = JsonUtil.Int(row["duration_minutes"], 0);
+                }
+                var group = new ExamGroupRecord
+                {
+                    Id = groupId,
+                    Title = FirstText(row, "title"),
+                    TimingMode = FirstText(row, "timing_mode"),
+                    DurationMinutes = durationMinutes,
+                    InterfaceStyle = FirstText(row, "interface_style")
+                };
+                if (string.IsNullOrWhiteSpace(group.InterfaceStyle)) group.InterfaceStyle = "classic";
+                foreach (var memberId in ToList(row.ContainsKey("member_exam_ids") ? row["member_exam_ids"] : null))
+                {
+                    var text = JsonUtil.Text(memberId);
+                    if (text.Length > 0) group.MemberExamIds.Add(text);
+                }
+                _store.State.ExamGroups.Add(group);
             }
 
             _store.Save();

@@ -1462,6 +1462,7 @@ def cbt_offline_sync_package(request):
         student_queryset = student_queryset.none()
 
     exam_rows = []
+    group_member_ids = {}
     for exam in exams.order_by("start_date"):
         # A group member exam carries no ExamPin rows of its own - its PIN lives
         # on the group. Using the group's shared pin here means every member's
@@ -1475,10 +1476,17 @@ def cbt_offline_sync_package(request):
             exam.pins.filter(is_active=True).order_by("-created_at").first()
         )
         questions = [_offline_question_payload(question, request) for question in _question_queryset_for_exam(exam).order_by("id")]
+        if exam.group_id:
+            group_member_ids.setdefault(exam.group_id, []).append(exam.id)
         exam_rows.append(
             {
                 "id": exam.id,
                 "title": exam.title,
+                # Which ExamGroup (see the top-level "exam_groups" list below) this exam
+                # is a subject of, or "" when it's a standalone exam. Lets the offline
+                # admin-sync app share one JAMB-style timer across a group's subjects
+                # instead of relying on sibling exams merely sharing the same PIN hash.
+                "group_id": str(exam.group_id) if exam.group_id else "",
                 "subject": getattr(exam.subject, "name", "") or "",
                 # Must match two things exactly, or the Win7 LAN server's
                 # class-based exam visibility silently hides every exam:
@@ -1511,6 +1519,23 @@ def cbt_offline_sync_package(request):
                 "interface_style": exam.interface_style,
             }
         )
+
+    # Explicit, authoritative group linkage for the offline package - until this, the
+    # Win7 admin-sync app had no group concept at all, only the coincidence that sibling
+    # exams share one PIN hash. This is what Phase 2's JAMB-style shared timer keys off.
+    group_rows = []
+    if group_member_ids:
+        for group in ExamGroup.objects.filter(id__in=group_member_ids.keys()):
+            group_rows.append(
+                {
+                    "id": str(group.id),
+                    "title": group.title,
+                    "timing_mode": group.timing_mode,
+                    "duration_minutes": group.duration_minutes,
+                    "interface_style": group.interface_style,
+                    "member_exam_ids": [str(exam_id) for exam_id in group_member_ids[group.id]],
+                }
+            )
 
     student_rows = [_offline_student_payload(student, request=request) for student in student_queryset.order_by("last_name", "first_name", "email")]
     generated_at = timezone.now()
@@ -1546,6 +1571,7 @@ def cbt_offline_sync_package(request):
             },
             "license": _offline_license_payload(license),
             "exams": exam_rows,
+            "exam_groups": group_rows,
             "students": student_rows,
         }
     )

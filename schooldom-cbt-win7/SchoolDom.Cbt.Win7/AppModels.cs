@@ -23,6 +23,17 @@ namespace SchoolDom.Cbt.Win7
         public List<StudentRecord> Students { get; set; }
         public List<ExamRecord> Exams { get; set; }
         public List<SessionRecord> Sessions { get; set; }
+        // Synced from the cloud's offline-sync package's top-level "exam_groups" list -
+        // the explicit, authoritative record of which exams belong to the same ExamGroup,
+        // and that group's own timing_mode/duration_minutes/interface_style. Lets a
+        // "jamb"-style group share one timer across every member exam's own SessionRecord
+        // (see GroupSessionRecord below and LanServerService.StartSession).
+        public List<ExamGroupRecord> ExamGroups { get; set; }
+        // One per (GroupId, StudentId) the first time that student starts ANY subject in a
+        // "jamb"-style group - every sibling subject's own SessionRecord.EndsAt is then
+        // anchored to this same record's EndsAt instead of computing a fresh one from its
+        // own exam's DurationSeconds, which is what makes the timer shared across subjects.
+        public List<GroupSessionRecord> GroupSessions { get; set; }
         // True when submitted results have not yet been uploaded to the cloud
         public bool HasPendingUpload { get; set; }
         public string LastUploadAttemptAt { get; set; }
@@ -72,7 +83,40 @@ namespace SchoolDom.Cbt.Win7
             Students = new List<StudentRecord>();
             Exams = new List<ExamRecord>();
             Sessions = new List<SessionRecord>();
+            ExamGroups = new List<ExamGroupRecord>();
+            GroupSessions = new List<GroupSessionRecord>();
         }
+    }
+
+    public class ExamGroupRecord
+    {
+        public const string InterfaceClassic = "classic";
+        public const string InterfaceJamb = "jamb";
+        public const string InterfaceWaec = "waec";
+
+        public string Id { get; set; }
+        public string Title { get; set; }
+        public string TimingMode { get; set; }
+        public int? DurationMinutes { get; set; }
+        public string InterfaceStyle { get; set; }
+        public List<string> MemberExamIds { get; set; }
+
+        public ExamGroupRecord()
+        {
+            MemberExamIds = new List<string>();
+            InterfaceStyle = "classic";
+        }
+    }
+
+    public class GroupSessionRecord
+    {
+        public string Id { get; set; }
+        public string GroupId { get; set; }
+        public string StudentId { get; set; }
+        public string StartedAt { get; set; }
+        public string EndsAt { get; set; }
+        public string Status { get; set; }
+        public string SyncStatus { get; set; }
     }
 
     public class StudentRecord
@@ -129,11 +173,15 @@ namespace SchoolDom.Cbt.Win7
         // Synced from the cloud's exam.interface_style - "classic" (default), "jamb",
         // or "waec". Read by the student app to pick which screen renders this exam.
         public string InterfaceStyle { get; set; }
+        // Synced from the cloud's exam.group_id - which ExamGroupRecord (if any) this
+        // exam is a subject of. Empty for a standalone exam.
+        public string GroupId { get; set; }
 
         public ExamRecord()
         {
             Questions = new List<QuestionRecord>();
             InterfaceStyle = "classic";
+            GroupId = "";
         }
     }
 

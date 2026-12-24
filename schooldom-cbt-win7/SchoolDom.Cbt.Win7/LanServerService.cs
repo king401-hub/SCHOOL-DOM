@@ -377,6 +377,23 @@ namespace SchoolDom.Cbt.Win7
                             var sessionId = Uri.UnescapeDataString(path.Substring("/api/sessions/".Length, path.Length - "/api/sessions/".Length - "/focus-loss".Length));
                             WriteJson(stream, 200, LogFocusLoss(sessionId, bodyText));
                         }
+                        // Path shape: /api/groups/{groupId}/students/{studentId}/exams - a studentId
+                        // in the path rather than a query string, since this server's own request
+                        // parser (TryReadHttpRequest) discards everything after '?' and nothing else
+                        // here has ever needed query params.
+                        else if (method == "GET" && path.StartsWith("/api/groups/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/exams", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var inner = path.Substring("/api/groups/".Length, path.Length - "/api/groups/".Length - "/exams".Length);
+                            var parts = inner.Split(new[] { "/students/" }, StringSplitOptions.None);
+                            var groupId = parts.Length > 0 ? Uri.UnescapeDataString(parts[0]) : "";
+                            var studentId = parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "";
+                            WriteJson(stream, 200, GroupExamsForStudent(groupId, studentId));
+                        }
+                        else if (method == "POST" && path.StartsWith("/api/group-sessions/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/submit", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var groupSessionId = Uri.UnescapeDataString(path.Substring("/api/group-sessions/".Length, path.Length - "/api/group-sessions/".Length - "/submit".Length));
+                            WriteJson(stream, 200, SubmitGroupSession(groupSessionId, bodyText));
+                        }
                         else if (method == "GET" && path == StudentAppDownloadPath)
                         {
                             WriteStudentAppFile(stream);
@@ -814,7 +831,7 @@ namespace SchoolDom.Cbt.Win7
                 if (exam == null) return new Dictionary<string, object> { { "success", false }, { "message", "Exam record not found." } };
                 var began = DateTime.UtcNow;
                 session.ExamBeganAt = began.ToString("o");
-                session.EndsAt = began.AddSeconds(Math.Max(60, exam.DurationSeconds)).ToString("o");
+                session.EndsAt = ResolveSessionEndsAt(exam, session.StudentId, began).ToString("o");
                 session.AuditLogs.Add(new ActivityLogRecord { Type = "exam_began", Message = "Student entered exam mode on LAN.", CreatedAt = JsonUtil.IsoNow() });
                 _store.Save();
             }
@@ -836,6 +853,134 @@ namespace SchoolDom.Cbt.Win7
         private SessionRecord FindSession(string sessionId)
         {
             return _store.State.Sessions.FirstOrDefault(item => item.Id == sessionId);
+        }
+
+        // For a classic/WAEC exam, or a "jamb"-style exam with no group (shouldn't happen
+        // in practice, but never crashes), this is exactly today's unchanged behavior:
+        // began + this exam's own DurationSeconds. For a "jamb"-style ExamGroup, every
+        // subject shares ONE deadline - whichever subject the student opens and begins
+        // FIRST anchors a GroupSessionRecord for (GroupId, StudentId); every sibling
+        // subject's own BeginExam call afterward reuses that same anchor instead of
+        // computing a fresh deadline from its own DurationSeconds, which is what makes
+        // the countdown shared across subjects rather than per-subject.
+        private DateTime ResolveSessionEndsAt(ExamRecord exam, string studentId, DateTime began)
+        {
+            var fallback = began.AddSeconds(Math.Max(60, exam.DurationSeconds));
+            if (string.IsNullOrWhiteSpace(exam.GroupId)) return fallback;
+            var group = _store.State.ExamGroups.FirstOrDefault(item => item.Id == exam.GroupId);
+            if (group == null || group.InterfaceStyle != ExamGroupRecord.InterfaceJamb) return fallback;
+
+            lock (_store.Lock)
+            {
+                var groupSession = _store.State.GroupSessions.FirstOrDefault(item =>
+                    item.GroupId == exam.GroupId && string.Equals(item.StudentId, studentId, StringComparison.OrdinalIgnoreCase));
+                if (groupSession == null)
+                {
+                    groupSession = new GroupSessionRecord
+                    {
+                        Id = "group_session_" + Guid.NewGuid().ToString("N"),
+                        GroupId = exam.GroupId,
+                        StudentId = studentId,
+                        StartedAt = began.ToString("o"),
+                        EndsAt = fallback.ToString("o"),
+                        Status = "in_progress",
+                        SyncStatus = "pending"
+                    };
+                    _store.State.GroupSessions.Add(groupSession);
+                    _store.Save();
+                }
+                DateTime anchored;
+                if (DateTime.TryParse(groupSession.EndsAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out anchored)) return anchored;
+                return fallback;
+            }
+        }
+
+        /// <summary>
+        /// Everything the student app needs to render a JAMB-style group's subject-tab
+        /// screen in one round trip: the group's shared timer state (once any subject in
+        /// it has actually been begun) plus every sibling subject's own status/can_start/
+        /// answered-count, matching ExamChoicePayload's existing per-exam shape.
+        /// </summary>
+        internal Dictionary<string, object> GroupExamsForStudent(string groupId, string studentId)
+        {
+            var group = _store.State.ExamGroups.FirstOrDefault(item => item.Id == groupId);
+            if (group == null) return new Dictionary<string, object> { { "success", false }, { "message", "Exam group not found." } };
+            var student = _store.State.Students.FirstOrDefault(item => string.Equals(item.StudentId, studentId, StringComparison.OrdinalIgnoreCase));
+            if (student == null) return new Dictionary<string, object> { { "success", false }, { "message", "Student ID was not found on the admin LAN server." } };
+
+            var subjectRows = new List<Dictionary<string, object>>();
+            foreach (var exam in _store.State.Exams.Where(item => item.GroupId == groupId))
+            {
+                var session = FindSessionFor(student, exam);
+                var payload = ExamChoicePayload(student, exam, session);
+                payload["session_id"] = session != null ? session.Id : "";
+                payload["answered_count"] = session != null ? session.Answers.Count : 0;
+                subjectRows.Add(payload);
+            }
+
+            var groupSession = _store.State.GroupSessions.FirstOrDefault(item =>
+                item.GroupId == groupId && string.Equals(item.StudentId, studentId, StringComparison.OrdinalIgnoreCase));
+            var result = new Dictionary<string, object>
+            {
+                { "success", true },
+                { "group", new Dictionary<string, object> { { "id", group.Id }, { "title", group.Title }, { "interface_style", group.InterfaceStyle } } },
+                { "group_session_id", groupSession != null ? groupSession.Id : "" },
+                { "exams", subjectRows },
+                { "server_time", JsonUtil.IsoNow() }
+            };
+            if (groupSession != null)
+            {
+                DateTime ends;
+                var remaining = 0;
+                if (DateTime.TryParse(groupSession.EndsAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out ends))
+                {
+                    var secs = (ends.ToUniversalTime() - DateTime.UtcNow).TotalSeconds;
+                    remaining = secs > 0 ? (int)Math.Ceiling(secs) : 0;
+                }
+                result["time_remaining_seconds"] = remaining;
+                result["expired"] = remaining <= 0;
+                result["ends_at"] = groupSession.EndsAt;
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// One "Submit Test" click (or the shared timer reaching zero) ends every subject
+        /// in the group at once: every sibling SessionRecord for this group+student runs
+        /// through today's existing per-session SubmitSession, keeping all of that logic
+        /// (audit log, OnResultSubmitted trigger, idempotent re-submit guard) unchanged
+        /// and in one place. The request body's answers (if any) apply only to whichever
+        /// exam the student was actively looking at when they submitted - every other
+        /// sibling keeps whatever its own last autosave already recorded.
+        /// </summary>
+        internal Dictionary<string, object> SubmitGroupSession(string groupSessionId, string bodyText)
+        {
+            var groupSession = _store.State.GroupSessions.FirstOrDefault(item => item.Id == groupSessionId);
+            if (groupSession == null) return new Dictionary<string, object> { { "success", false }, { "message", "Group session not found." } };
+
+            var body = JsonUtil.DeserializeObject(bodyText);
+            var activeExamId = JsonUtil.Text(body.ContainsKey("examId") ? body["examId"] : body.ContainsKey("exam_id") ? body["exam_id"] : "").Trim();
+
+            var siblingExamIds = new HashSet<string>(_store.State.Exams.Where(item => item.GroupId == groupSession.GroupId).Select(item => item.Id));
+            var siblingSessions = _store.State.Sessions.Where(item =>
+                siblingExamIds.Contains(item.ExamId) && string.Equals(item.StudentId, groupSession.StudentId, StringComparison.OrdinalIgnoreCase)
+            ).ToList();
+
+            var submittedSessions = new List<SessionRecord>();
+            foreach (var sibling in siblingSessions)
+            {
+                if (sibling.Status != "submitted")
+                {
+                    var siblingBody = string.Equals(sibling.ExamId, activeExamId, StringComparison.OrdinalIgnoreCase) ? bodyText : "{}";
+                    SubmitSession(sibling.Id, siblingBody);
+                }
+                submittedSessions.Add(sibling);
+            }
+
+            groupSession.Status = "submitted";
+            _store.Save();
+
+            return new Dictionary<string, object> { { "success", true }, { "sessions", submittedSessions } };
         }
 
         private static Dictionary<string, object> NormalizeAnswers(object value)

@@ -265,6 +265,30 @@ namespace SchoolDom.StudentCbt.Win7
                 new Dictionary<string, object> { { "answers", answers } });
         }
 
+        // Everything needed to render a JAMB-style group's subject-tab screen in one round
+        // trip: the group's shared timer state plus every sibling subject's own status/
+        // can_start/answered-count. See LanServerService.GroupExamsForStudent.
+        public Dictionary<string, object> GroupExams(string groupId, string studentId)
+        {
+            if (string.IsNullOrWhiteSpace(groupId))
+                throw new ArgumentException("Group ID is required");
+            return GetWithRetry("/api/groups/" + Uri.EscapeDataString(groupId) + "/students/" + Uri.EscapeDataString(studentId ?? "") + "/exams");
+        }
+
+        // One "Submit Test" click (or the shared timer reaching zero) ends every subject in
+        // the group at once. examId/answers are the subject the student was actively looking
+        // at; every sibling subject keeps whatever its own last autosave already recorded.
+        // See LanServerService.SubmitGroupSession.
+        public Dictionary<string, object> SubmitGroupSession(string groupSessionId, string examId, Dictionary<string, object> answers)
+        {
+            if (string.IsNullOrWhiteSpace(groupSessionId))
+                throw new ArgumentException("Group session ID is required");
+            if (answers == null) answers = new Dictionary<string, object>();
+
+            return PostWithRetry("/api/group-sessions/" + Uri.EscapeDataString(groupSessionId) + "/submit",
+                new Dictionary<string, object> { { "examId", examId ?? "" }, { "answers", answers } });
+        }
+
         /// <summary>
         /// Downloads a binary file (the admin's bundled Student CBT build, for the LAN
         /// self-update check) straight to disk - unlike every other call here, the response

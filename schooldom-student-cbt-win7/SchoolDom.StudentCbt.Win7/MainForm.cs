@@ -35,6 +35,21 @@ namespace SchoolDom.StudentCbt.Win7
         // WAEC-style mode only ("Mark for Review") - which question ids the student has
         // flagged to revisit. Unused (and harmless) in classic mode.
         private readonly HashSet<string> _markedForReview = new HashSet<string>();
+
+        // JAMB-style mode only - a shared timer across every subject in the exam's
+        // ExamGroup, with live tab-switching between them. _exam/_session/_questions/
+        // _answers/_current remain "whichever subject's tab is active right now"; these
+        // dictionaries are where every OTHER subject's state is parked while its tab isn't
+        // showing (see SwitchJambSubject). Unused (and harmless) outside jamb mode.
+        private bool _jambMode;
+        private string _jambGroupId = "";
+        private string _jambGroupSessionId = "";
+        private List<string> _jambExamOrder = new List<string>();
+        private readonly Dictionary<string, Dictionary<string, object>> _jambExamByExamId = new Dictionary<string, Dictionary<string, object>>();
+        private readonly Dictionary<string, Dictionary<string, object>> _jambSessionByExamId = new Dictionary<string, Dictionary<string, object>>();
+        private readonly Dictionary<string, List<Dictionary<string, object>>> _jambQuestionsByExamId = new Dictionary<string, List<Dictionary<string, object>>>();
+        private readonly Dictionary<string, Dictionary<string, object>> _jambAnswersByExamId = new Dictionary<string, Dictionary<string, object>>();
+        private readonly Dictionary<string, int> _jambCurrentByExamId = new Dictionary<string, int>();
         private bool _submitting;
         private bool _calculatorOpen;
         private bool _dialogOpen;
@@ -950,7 +965,12 @@ namespace SchoolDom.StudentCbt.Win7
             back.Click += (s, e) => { if (_examChoices.Any()) ShowExamSelection(_examChoices); else ShowStudentIdLogin(); };
             card.Controls.Add(back);
             var startExamBtn = PrimaryButton("Start Exam", cardWidth - 28 - 170, y, 170);
-            startExamBtn.Click += (s, e) => EnterExamMode();
+            startExamBtn.Click += (s, e) =>
+            {
+                var isJambGroup = Value(_exam, "interface_style", "InterfaceStyle") == "jamb"
+                    && !string.IsNullOrWhiteSpace(Value(_exam, "group_id", "GroupId"));
+                if (isJambGroup) EnterJambExamMode(); else EnterExamMode();
+            };
             card.Controls.Add(startExamBtn);
             var prefetchStatus = Label("Preparing exam materials...", cardWidth - 28 - 170 - 270, y + 13, 9, false, 260, Palette.Muted);
             prefetchStatus.TextAlign = ContentAlignment.MiddleRight;
@@ -1179,6 +1199,7 @@ namespace SchoolDom.StudentCbt.Win7
 
         private void EnterExamMode()
         {
+            _jambMode = false;
             // Reset ends_at to now + duration so instruction-reading time doesn't eat into exam time
             try
             {
@@ -1205,9 +1226,10 @@ namespace SchoolDom.StudentCbt.Win7
             FormBorderStyle = FormBorderStyle.None;
             WindowState = FormWindowState.Maximized;
             _timer.Start();
-            // "jamb" is a separate shared-timer/subject-tab mode not built yet (Phase 2) -
-            // until it ships, a jamb-styled exam falls back to classic so nothing breaks if
-            // one syncs down early.
+            // A normal "jamb"-styled exam with no group never reaches this method at all -
+            // the Start Exam button above routes it to EnterJambExamMode() instead. This
+            // branch is only hit for "jamb" as a defensive fallback (e.g. a malformed/
+            // standalone jamb exam with no group_id), where classic is the safest render.
             if (Value(_exam, "interface_style", "InterfaceStyle") == "waec") ShowWaecExam();
             else ShowExam();
         }
@@ -1666,6 +1688,484 @@ namespace SchoolDom.StudentCbt.Win7
             var next = PrimaryButton(_current == _questions.Count - 1 ? "Review" : "Next", main.Width - 164, 18, 120);
             next.Click += (s, e) => { SaveCurrentAnswer(main); if (_current < _questions.Count - 1) _current++; ShowWaecExam(); };
             footer.Controls.Add(next);
+        }
+
+        // ---- JAMB-style simulated interface (Phase 2) ----
+        // One shared timer across every subject in the exam's ExamGroup, with live
+        // tab-switching between them - the one piece Phase 1 explicitly deferred. _exam/
+        // _session/_questions/_answers/_current are repurposed as "whichever subject's tab
+        // is active right now"; SwitchJambSubject is what parks the outgoing subject's state
+        // in the _jamb*ByExamId dictionaries and restores (or first-time loads) the incoming
+        // one. TimerTick, SaveCurrentAnswer, SyncServerTimer, and CurrentRemainingSeconds are
+        // all completely unchanged - the shared clock works because LanServerService now
+        // anchors every sibling subject's own SessionRecord.EndsAt to the same
+        // GroupSessionRecord the moment each subject is first begun, so the active subject's
+        // own per-session timer response IS the group's shared countdown.
+        private void EnterJambExamMode()
+        {
+            _jambMode = true;
+            try
+            {
+                var began = _client.BeginExam(Value(_session, "id", "Id"));
+                if (began.ContainsKey("session") && began["session"] is Dictionary<string, object> updatedSession)
+                    _session = updatedSession;
+                SyncServerTimer(began);
+            }
+            catch { }
+
+            _localExamStartTick = Environment.TickCount;
+            _localExamDurationSeconds = Math.Max(60, JsonUtil.Int(Raw(_exam, "duration_seconds", "DurationSeconds"), 3600));
+
+            _jambGroupId = Value(_exam, "group_id", "GroupId");
+            var activeExamId = Value(_exam, "id", "Id");
+            _jambExamOrder.Clear();
+            _jambExamByExamId.Clear();
+            _jambSessionByExamId.Clear();
+            _jambQuestionsByExamId.Clear();
+            _jambAnswersByExamId.Clear();
+            _jambCurrentByExamId.Clear();
+
+            _examMode = true;
+            _current = 0;
+            var sessionId = Value(_session, "id", "Id");
+            _answerBackupPath = Path.Combine(_backupDir, sessionId + ".json");
+            RestoreAnswersFromBackup();
+
+            _jambExamOrder.Add(activeExamId);
+            _jambExamByExamId[activeExamId] = _exam;
+            _jambSessionByExamId[activeExamId] = _session;
+            _jambQuestionsByExamId[activeExamId] = _questions;
+            _jambAnswersByExamId[activeExamId] = _answers;
+            _jambCurrentByExamId[activeExamId] = 0;
+
+            RefreshJambGroupRoster();
+
+            _offlineSince = null;
+            _pendingAutoSubmit = false;
+            _lastSaveSecond = -1;
+            TopMost = true;
+            FormBorderStyle = FormBorderStyle.None;
+            WindowState = FormWindowState.Maximized;
+            _timer.Start();
+            ShowJambExam();
+        }
+
+        // Fetches the group's shared-timer state and every sibling subject's own summary
+        // (status/can_start, the same shape ExamChoicePayload already produces) in one
+        // round trip - see LanClient.GroupExams/LanServerService.GroupExamsForStudent.
+        // Never overwrites a subject already cached with its full question list; it only
+        // fills in subjects not yet opened this sitting, and the group_session_id once the
+        // admin server has one (it's created server-side the moment any sibling subject is
+        // first begun, so it may still be blank for a brief moment right after the very
+        // first BeginExam call above).
+        private void RefreshJambGroupRoster()
+        {
+            try
+            {
+                var groupData = _client.GroupExams(_jambGroupId, _studentId);
+                if (!Convert.ToBoolean(groupData.ContainsKey("success") ? groupData["success"] : false)) return;
+                var groupSessionId = Value(groupData, "group_session_id", "GroupSessionId");
+                if (!string.IsNullOrWhiteSpace(groupSessionId)) _jambGroupSessionId = groupSessionId;
+                foreach (var obj in JsonUtil.List(Raw(groupData, "exams", "Exams")))
+                {
+                    var examDict = obj as Dictionary<string, object>;
+                    if (examDict == null) continue;
+                    var id = Value(examDict, "id", "Id");
+                    if (id.Length == 0) continue;
+                    if (!_jambExamOrder.Contains(id)) _jambExamOrder.Add(id);
+                    if (!_jambExamByExamId.ContainsKey(id)) _jambExamByExamId[id] = examDict;
+                }
+            }
+            catch { }
+        }
+
+        private void ShowJambExam()
+        {
+            _root.Controls.Clear();
+            _questionPanel = null;
+            _questionWebView = null;
+            var headerWidth = Math.Max(960, ClientSize.Width);
+            var header = new Panel { Dock = DockStyle.Top, Height = 92, BackColor = Palette.Navy };
+            header.Controls.Add(Label("JAMB UTME \u2014 COMPUTER BASED TEST", 22, 10, 14, true, Math.Max(380, headerWidth - 700), Color.White));
+            var simBadge = new Panel { Left = 22, Top = 38, Width = 380, Height = 20, BackColor = Palette.Coral };
+            simBadge.Controls.Add(new Label
+            {
+                Text = "SIMULATION \u2014 NOT AN OFFICIAL JAMB PLATFORM",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                UseCompatibleTextRendering = true
+            });
+            header.Controls.Add(simBadge);
+            _lanLabel = Label("LAN: Connected", 22, 64, 9, false, Math.Max(380, headerWidth - 700), Palette.SoftText);
+            header.Controls.Add(_lanLabel);
+            var submitTop = PrimaryButton("Submit Test", headerWidth - 350, 24, 150);
+            submitTop.Click += (s, e) => SubmitJambGroup();
+            header.Controls.Add(submitTop);
+            var calcTop = SecondaryButton("Calculator", headerWidth - 350 - 136, 24, 126);
+            calcTop.Click += (s, e) => ShowCalculator();
+            header.Controls.Add(calcTop);
+            _timeLabel = Label(TimeText(), Math.Max(748, headerWidth - 210), 24, 13, true, 200, Color.White);
+            header.Controls.Add(_timeLabel);
+            _root.Controls.Add(header);
+
+            var tabStrip = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Palette.Background };
+            var activeExamId = Value(_exam, "id", "Id");
+            var tabLeft = 12;
+            foreach (var examId in _jambExamOrder)
+            {
+                var id = examId;
+                Dictionary<string, object> examInfo;
+                _jambExamByExamId.TryGetValue(id, out examInfo);
+                var label = examInfo != null ? Value(examInfo, "subject", "Subject") : "";
+                if (string.IsNullOrWhiteSpace(label)) label = examInfo != null ? Value(examInfo, "title", "Title") : "Subject";
+                var isActive = id == activeExamId;
+                var tabBtn = new Button
+                {
+                    Text = label,
+                    Left = tabLeft,
+                    Top = 6,
+                    Width = Math.Max(120, label.Length * 9 + 24),
+                    Height = 34,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = isActive ? Palette.Blue : Palette.LightButton,
+                    ForeColor = isActive ? Color.White : Palette.Text,
+                    Font = new Font("Segoe UI", 10, FontStyle.Bold)
+                };
+                tabBtn.FlatAppearance.BorderColor = isActive ? Palette.Blue : Palette.Border;
+                tabBtn.Click += (s, e) => SwitchJambSubject(id);
+                tabStrip.Controls.Add(tabBtn);
+                tabLeft += tabBtn.Width + 8;
+            }
+            _root.Controls.Add(tabStrip);
+
+            var content = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Background };
+            var availableWidth = Math.Max(960, ClientSize.Width);
+            var availableHeight = Math.Max(620, ClientSize.Height - header.Height - tabStrip.Height);
+            var sideWidth = 286;
+            var gap = 24;
+            var mainWidth = Math.Min(820, availableWidth - sideWidth - gap - 96);
+            var top = 24;
+            var cardHeight = Math.Max(520, availableHeight - top - 40);
+            var totalWidth = sideWidth + gap + mainWidth;
+            var left = Math.Max(24, (availableWidth - totalWidth) / 2);
+            var side = Card(left, top, sideWidth, cardHeight);
+            var main = Card(left + sideWidth + gap, top, mainWidth, cardHeight);
+            content.Controls.Add(side);
+            content.Controls.Add(main);
+            _root.Controls.Add(content);
+
+            const int studentBadgeWidth = 242;
+            side.Controls.Add(CreateLargeStudentBadge((sideWidth - studentBadgeWidth) / 2, 20));
+            var attempted = 0;
+            for (var i = 0; i < _questions.Count; i++)
+            {
+                if (_answers.ContainsKey(QuestionId(_questions[i], i))) attempted++;
+            }
+            side.Controls.Add(Label("Attempted " + attempted + " of " + _questions.Count, 18, 174, 10, true, 240, Palette.Muted));
+            side.Controls.Add(Label("Questions", 18, 196, 11, true, 230, Palette.Text));
+            var questionNav = new Panel { Left = 18, Top = 228, Width = 242, Height = Math.Max(230, cardHeight - 332), AutoScroll = true, BorderStyle = BorderStyle.None };
+            for (var i = 0; i < _questions.Count; i++)
+            {
+                var index = i;
+                var button = new Button
+                {
+                    Text = (i + 1).ToString(),
+                    Left = (i % 5) * 46,
+                    Top = (i / 5) * 40,
+                    Width = 40,
+                    Height = 34,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = _answers.ContainsKey(QuestionId(_questions[i], i)) ? Palette.GreenSoft : Palette.LightButton,
+                    ForeColor = Palette.Text,
+                    Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                    TextAlign = ContentAlignment.MiddleCenter
+                };
+                if (i == _current) { button.BackColor = Palette.Blue; button.ForeColor = Color.White; }
+                button.Click += (s, e) => { SaveCurrentAnswer(main); _current = index; ShowJambExam(); };
+                questionNav.Controls.Add(button);
+            }
+            side.Controls.Add(questionNav);
+
+            var submit = PrimaryButton("Submit Test", 18, cardHeight - 58, 242);
+            submit.Click += (s, e) => SubmitJambGroup();
+            side.Controls.Add(submit);
+
+            RenderJambQuestion(main);
+        }
+
+        // Deliberately near-identical to RenderQuestion()/RenderWaecQuestion() above (same
+        // webview + plain-radio-option layout the real JAMB CBT uses) - the only functional
+        // difference is Previous/Next re-rendering via ShowJambExam() so the tab strip and
+        // shared timer stay on screen.
+        private void RenderJambQuestion(Panel main)
+        {
+            _questionPanel = main;
+            var question = _questions[_current];
+            var body = new Panel { Left = 0, Top = 0, Width = main.Width, Height = main.Height - 82, AutoScroll = true, BackColor = Color.White };
+            var footer = new Panel { Left = 0, Top = main.Height - 82, Width = main.Width, Height = 80, BackColor = Color.White };
+            main.Controls.Add(body);
+            main.Controls.Add(footer);
+
+            var innerWidth = main.Width - 64;
+            body.Controls.Add(Label("Question " + (_current + 1) + " of " + _questions.Count, 32, 24, 10, true, 260, Palette.Muted));
+
+            var passageGroup = Raw(question, "group", "Group") as Dictionary<string, object>;
+            var passageTitle = passageGroup != null ? Value(passageGroup, "title", "Title") : "";
+            var passageText = passageGroup != null ? Value(passageGroup, "passage_text", "PassageText") : "";
+            var passageImage = LocalizeDataImage(passageGroup != null ? Value(passageGroup, "image", "Image") : "");
+            var questionText = Value(question, "text", "Text");
+            var questionImage = LocalizeDataImage(Value(question, "image", "Image"));
+
+            const int webViewInitialHeight = 90;
+            const int minQuestionAreaHeight = 40;
+            _questionWebView = new WebBrowser
+            {
+                Left = 32,
+                Top = 58,
+                Width = innerWidth,
+                Height = webViewInitialHeight,
+                ScrollBarsEnabled = false,
+                AllowNavigation = false,
+                WebBrowserShortcutsEnabled = false,
+                IsWebBrowserContextMenuEnabled = false,
+                BackColor = Color.White
+            };
+            body.Controls.Add(_questionWebView);
+
+            var type = Value(question, "type", "Type").ToLowerInvariant();
+            var options = JsonUtil.List(Raw(question, "options", "Options")).Select(JsonUtil.Text).Where(x => x.Length > 0).ToList();
+            var isFreeText = type == "essay" || type == "theory" || type == "fill_blank" || type == "fill_in_the_blank" || !options.Any();
+            var answerAreaHeight = isFreeText ? 230 : Math.Max(60, options.Count * 56 + 20);
+
+            var answerContainer = new Panel { Left = 0, Top = 58 + webViewInitialHeight + 16, Width = main.Width, Height = answerAreaHeight, BackColor = Color.White };
+            body.Controls.Add(answerContainer);
+
+            if (isFreeText)
+            {
+                var answer = new TextBox
+                {
+                    Left = 32,
+                    Top = 0,
+                    Width = innerWidth,
+                    Height = 190,
+                    Multiline = true,
+                    ScrollBars = ScrollBars.Vertical,
+                    Tag = "answer",
+                    Font = ReadableExamFont(12, false),
+                    ForeColor = Palette.Text,
+                    BackColor = Color.White
+                };
+                object saved;
+                if (_answers.TryGetValue(QuestionId(question, _current), out saved)) answer.Text = JsonUtil.Text(saved);
+                answerContainer.Controls.Add(answer);
+            }
+            else
+            {
+                for (var i = 0; i < options.Count; i++)
+                {
+                    var option = new RadioButton
+                    {
+                        Left = 38,
+                        Top = i * 56,
+                        Width = innerWidth - 8,
+                        Height = 54,
+                        Text = ((char)('A' + i)) + ". " + NormalizeMathTextPlain(options[i]),
+                        Tag = "answer:" + i,
+                        Font = ReadableExamFont(12, false),
+                        ForeColor = Palette.Text,
+                        BackColor = Color.White,
+                        UseCompatibleTextRendering = true,
+                        Enabled = true
+                    };
+                    object saved;
+                    option.Checked = _answers.TryGetValue(QuestionId(question, _current), out saved) && JsonUtil.Text(saved) == i.ToString();
+                    option.CheckedChanged += (s, e) => SaveCurrentAnswer(main);
+                    answerContainer.Controls.Add(option);
+                }
+            }
+
+            _questionWebView.DocumentCompleted += (s, e) =>
+            {
+                try
+                {
+                    if (_questionWebView.Document?.Body != null)
+                    {
+                        var loadedHeight = Math.Max(minQuestionAreaHeight, _questionWebView.Document.Body.ScrollRectangle.Height + 24);
+                        _questionWebView.Height = loadedHeight;
+                        answerContainer.Top = 58 + loadedHeight + 16;
+                    }
+                }
+                catch { }
+            };
+            _questionWebView.DocumentText = BuildQuestionHtml(passageTitle, passageText, passageImage, questionText, questionImage);
+
+            var prev = SecondaryButton("Previous", 32, 18, 120);
+            prev.Enabled = _current > 0;
+            prev.Click += (s, e) => { SaveCurrentAnswer(main); _current--; ShowJambExam(); };
+            footer.Controls.Add(prev);
+            var next = PrimaryButton(_current == _questions.Count - 1 ? "Review" : "Next", main.Width - 164, 18, 120);
+            next.Click += (s, e) => { SaveCurrentAnswer(main); if (_current < _questions.Count - 1) _current++; ShowJambExam(); };
+            footer.Controls.Add(next);
+        }
+
+        // Saves the outgoing subject's live state into its slot, then either restores an
+        // already-visited subject's state (no network call) or starts/resumes it for the
+        // first time this sitting - same StartSession -> BeginExam -> LoadExamDetail calls
+        // the classic single-exam flow makes, just without leaving this screen. BeginExam
+        // is what anchors this subject's own SessionRecord.EndsAt to the group's shared
+        // deadline (see LanServerService.ResolveSessionEndsAt) the first time any subject,
+        // including this one, is begun.
+        private void SwitchJambSubject(string examId)
+        {
+            var outgoingId = Value(_exam, "id", "Id");
+            if (examId == outgoingId) { ShowJambExam(); return; }
+
+            SaveCurrentAnswer(_questionPanel);
+            _jambExamByExamId[outgoingId] = _exam;
+            _jambSessionByExamId[outgoingId] = _session;
+            _jambQuestionsByExamId[outgoingId] = _questions;
+            _jambAnswersByExamId[outgoingId] = _answers;
+            _jambCurrentByExamId[outgoingId] = _current;
+
+            List<Dictionary<string, object>> cachedQuestions;
+            if (_jambQuestionsByExamId.TryGetValue(examId, out cachedQuestions))
+            {
+                _exam = _jambExamByExamId[examId];
+                _session = _jambSessionByExamId[examId];
+                _questions = cachedQuestions;
+                _answers = _jambAnswersByExamId[examId];
+                _current = _jambCurrentByExamId.ContainsKey(examId) ? _jambCurrentByExamId[examId] : 0;
+                _answerBackupPath = Path.Combine(_backupDir, Value(_session, "id", "Id") + ".json");
+                ShowJambExam();
+                return;
+            }
+
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                var started = _client.StartSession(_studentId, examId);
+                if (!Convert.ToBoolean(started.ContainsKey("success") ? started["success"] : false))
+                {
+                    Cursor = Cursors.Default;
+                    MessageBox.Show(this, JsonUtil.Text(started.ContainsKey("message") ? started["message"] : "Could not open this subject."), "Subject unavailable");
+                    RestoreOutgoingJambSubject(outgoingId);
+                    return;
+                }
+                _exam = started["exam"] as Dictionary<string, object>;
+                _session = started["session"] as Dictionary<string, object>;
+                var began = _client.BeginExam(Value(_session, "id", "Id"));
+                if (began.ContainsKey("session") && began["session"] is Dictionary<string, object> updatedSession)
+                    _session = updatedSession;
+                SyncServerTimer(began);
+                _answerBackupPath = Path.Combine(_backupDir, Value(_session, "id", "Id") + ".json");
+                LoadExamDetail();
+                RestoreAnswersFromBackup();
+                Cursor = Cursors.Default;
+            }
+            catch (Exception ex)
+            {
+                Cursor = Cursors.Default;
+                MessageBox.Show(this, "Could not open this subject: " + ex.Message, "Subject unavailable");
+                RestoreOutgoingJambSubject(outgoingId);
+                return;
+            }
+
+            _current = 0;
+            if (!_jambExamOrder.Contains(examId)) _jambExamOrder.Add(examId);
+            _jambExamByExamId[examId] = _exam;
+            _jambSessionByExamId[examId] = _session;
+            _jambQuestionsByExamId[examId] = _questions;
+            _jambAnswersByExamId[examId] = _answers;
+            _jambCurrentByExamId[examId] = 0;
+            ShowJambExam();
+        }
+
+        private void RestoreOutgoingJambSubject(string outgoingId)
+        {
+            _exam = _jambExamByExamId[outgoingId];
+            _session = _jambSessionByExamId[outgoingId];
+            _questions = _jambQuestionsByExamId[outgoingId];
+            _answers = _jambAnswersByExamId[outgoingId];
+            _current = _jambCurrentByExamId.ContainsKey(outgoingId) ? _jambCurrentByExamId[outgoingId] : 0;
+            ShowJambExam();
+        }
+
+        private void SubmitJambGroup()
+        {
+            if (_submitting) return;
+            SaveCurrentAnswer(_questionPanel);
+            var activeExamId = Value(_exam, "id", "Id");
+            _jambAnswersByExamId[activeExamId] = _answers;
+            _jambCurrentByExamId[activeExamId] = _current;
+
+            _dialogOpen = true;
+            var confirm = MessageBox.Show(this, "Submit this test now? Every subject you've started will be submitted.", "Submit Test", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            _dialogOpen = false;
+            if (confirm != DialogResult.Yes) return;
+            _submitting = true;
+            SubmitJambGroupInBackground(
+                onSuccess: () => FinishSubmitted("Your test has been submitted.", "Submitted"),
+                onFailure: message =>
+                {
+                    _submitting = false;
+                    _dialogOpen = true;
+                    MessageBox.Show(this, message, "Submit failed");
+                    _dialogOpen = false;
+                });
+        }
+
+        private void AutoSubmitJambGroup()
+        {
+            if (_submitting) return;
+            _submitting = true;
+            SubmitJambGroupInBackground(
+                onSuccess: () => FinishSubmitted("Time is up. Your test has been submitted.", "Time up"),
+                onFailure: _ =>
+                {
+                    _submitting = false;
+                    MarkLanDisconnected(DateTime.UtcNow);
+                    _pendingAutoSubmit = true;
+                    UpdateLanLabel("LAN: Time up - submitting when available", Palette.Coral);
+                });
+        }
+
+        private void SubmitJambGroupInBackground(Action onSuccess, Action<string> onFailure)
+        {
+            var activeExamId = Value(_exam, "id", "Id");
+            var answersSnapshot = new Dictionary<string, object>(_answers);
+            // The group_session_id normally arrives via RefreshJambGroupRoster right after
+            // the first BeginExam call - in the rare case it's still blank (that call hasn't
+            // come back yet), fall back to submitting just the active subject rather than
+            // leaving the student stuck with a Submit button that does nothing.
+            if (string.IsNullOrWhiteSpace(_jambGroupSessionId))
+            {
+                RefreshJambGroupRoster();
+            }
+            if (string.IsNullOrWhiteSpace(_jambGroupSessionId))
+            {
+                SubmitInBackground(onSuccess, onFailure);
+                return;
+            }
+            var groupSessionId = _jambGroupSessionId;
+            new Task(() =>
+            {
+                try
+                {
+                    var submitted = _client.SubmitGroupSession(groupSessionId, activeExamId, answersSnapshot);
+                    var ok = Convert.ToBoolean(submitted.ContainsKey("success") ? submitted["success"] : false);
+                    BeginInvoke((MethodInvoker)(() =>
+                    {
+                        if (ok) onSuccess();
+                        else onFailure(JsonUtil.Text(submitted.ContainsKey("message") ? submitted["message"] : "The LAN server rejected the submission."));
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    BeginInvoke((MethodInvoker)(() => onFailure(ex.Message)));
+                }
+            }).Start();
         }
 
         private static string BuildQuestionHtml(string passageTitle, string passageText, string passageImage, string questionText, string questionImage)
@@ -2143,7 +2643,7 @@ namespace SchoolDom.StudentCbt.Win7
             if (_timeLabel != null) _timeLabel.Text = TimeText();
             if (CurrentRemainingSeconds() == 0)
             {
-                AutoSubmit("Time is up. Your exam has been submitted.", "Time up");
+                if (_jambMode) AutoSubmitJambGroup(); else AutoSubmit("Time is up. Your exam has been submitted.", "Time up");
                 return;
             }
             // A LAN outage pauses, it never submits: a disconnected student keeps answering
