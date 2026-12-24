@@ -5180,11 +5180,7 @@ function AdminExamResultsScreen({ data = {}, loading, error, onRetry, onUpload, 
   const exams = data?.exams || data?.available_exams || [];
   const examGroups = data?.exam_groups || [];
   const classOptions = data?.options?.classes || data?.classes || [];
-  const subjectOptions = (data?.options?.subjects || data?.subjects || []).filter((subject) => {
-    const code = `${subject?.code || ""}`.trim().toUpperCase();
-    const name = `${subject?.name || ""}`.trim().toLowerCase();
-    return !["PHY", "CHEM"].includes(code) && !["physics", "chemistry"].includes(name);
-  });
+  const subjectOptions = data?.options?.subjects || data?.subjects || [];
   const termOptions = data?.options?.terms || [];
   const broadsheetSchool = resolveSchoolBrand(data?.school, session?.school, session?.user?.school);
   const documentTheme = resolveDocumentTheme(data?.school, session?.school, session?.user?.school);
