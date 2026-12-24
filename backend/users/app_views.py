@@ -1218,8 +1218,7 @@ def _student_payload(student_profile, request=None):
         "class_name": _class_label(student_profile.current_class) if student_profile.current_class else "Unassigned",
         "admission_date": student_profile.admission_date,
         "created_at": student_profile.created_at,
-        "elective_subject_ids": [subject.id for subject in student_profile.elective_subjects.all()],
-        "excluded_subject_ids": [subject.id for subject in student_profile.excluded_subjects.all()],
+        "subject_ids": [subject.id for subject in student_profile.subjects.all()],
     }
 
 
@@ -5187,10 +5186,8 @@ def student_dashboard(request):
     subject_ids.update(
         attempts_qs.filter(exam__subject__isnull=False).values_list("exam__subject_id", flat=True)
     )
-    if student_class:
-        subject_ids.update(student_class.subjects.values_list("id", flat=True))
     if student_profile:
-        subject_ids.update(student_profile.elective_subjects.values_list("id", flat=True))
+        subject_ids.update(student_profile.effective_subjects().values_list("id", flat=True))
     if not subject_ids and student_class:
         subject_ids.update(
             _scope_to_user_tenant(Exam.objects.filter(subject__isnull=False), user)
@@ -6202,7 +6199,7 @@ def students_snapshot(request):
     user = request.user
     students = (
         StudentProfile.objects.select_related("user", "current_class", "extra_curricular_activity_title")
-        .prefetch_related("elective_subjects", "excluded_subjects")
+        .prefetch_related("subjects")
         .filter(user__tenant=user.tenant)
         # "-id" breaks ties: students created in the same instant (bulk imports)
         # would otherwise come back in an unstable order, so offset pages could
@@ -7347,15 +7344,16 @@ def create_student(request):
     if profile_update_fields:
         student_profile.save(update_fields=profile_update_fields)
 
-    if "elective_subject_ids" in request.data:
-        elective_subject_ids = _parse_id_list(_request_multi_value(request, "elective_subject_ids"))
-        elective_subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=elective_subject_ids)
-        student_profile.elective_subjects.set(elective_subjects)
-
-    if "excluded_subject_ids" in request.data:
-        excluded_subject_ids = _parse_id_list(_request_multi_value(request, "excluded_subject_ids"))
-        excluded_subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=excluded_subject_ids)
-        student_profile.excluded_subjects.set(excluded_subjects)
+    if "subject_ids" in request.data:
+        subject_ids = _parse_id_list(_request_multi_value(request, "subject_ids"))
+        subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=subject_ids)
+        student_profile.subjects.set(subjects)
+    elif student_profile.current_class_id and not student_profile.subjects.exists():
+        # New student (or a class just assigned for the first time) with no
+        # explicit subject list given - default to the class's own shared
+        # subjects, so an admin only has to open this student's own list if
+        # it needs to differ from their classmates'.
+        student_profile.subjects.set(student_profile.current_class.subjects.all())
 
     _sync_student_finance_for_class(student_profile, actor=user)
     student_profile.refresh_from_db()
@@ -7731,15 +7729,14 @@ def student_detail(request, student_id):
             student_profile.admission_date = admission_date
             profile_update_fields.append("admission_date")
 
-    if "elective_subject_ids" in request.data:
-        elective_subject_ids = _parse_id_list(_request_multi_value(request, "elective_subject_ids"))
-        elective_subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=elective_subject_ids)
-        student_profile.elective_subjects.set(elective_subjects)
-
-    if "excluded_subject_ids" in request.data:
-        excluded_subject_ids = _parse_id_list(_request_multi_value(request, "excluded_subject_ids"))
-        excluded_subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=excluded_subject_ids)
-        student_profile.excluded_subjects.set(excluded_subjects)
+    if "subject_ids" in request.data:
+        subject_ids = _parse_id_list(_request_multi_value(request, "subject_ids"))
+        subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=subject_ids)
+        student_profile.subjects.set(subjects)
+    elif student_profile.current_class_id and not student_profile.subjects.exists():
+        # A class just assigned for the first time, with no explicit subject
+        # list given - default to the class's own shared subjects.
+        student_profile.subjects.set(student_profile.current_class.subjects.all())
 
     try:
         _check_phone_lengths(
@@ -13770,14 +13767,12 @@ def teacher_class_students(request):
     if class_id:
         students_qs = students_qs.filter(current_class_id=class_id)
     if results_mode and subject_id and class_id:
-        # A subject on the class's own shared list is taken by everyone in
-        # it (today's behavior, unchanged). A subject that ISN'T - a pure
-        # elective - is only taken by whichever students were individually
-        # given it, so entering scores for one doesn't show (and risk
-        # scoring) the whole class.
-        class_has_subject_by_default = Class.objects.filter(id=class_id, subjects__id=subject_id).exists()
-        if not class_has_subject_by_default:
-            students_qs = students_qs.filter(elective_subjects__id=subject_id)
+        # A student's own subjects list is the complete, authoritative
+        # record of what they take (see StudentProfile.effective_subjects),
+        # so entering scores for one subject only ever shows the students
+        # actually on it - regardless of whether the class offers it by
+        # default.
+        students_qs = students_qs.filter(subjects__id=subject_id)
     attendance_qs = (
         AttendanceRecord.objects.select_related("student", "class_group", "noted_by")
         .filter(student__tenant=user.tenant, date=attendance_date, class_group_id__in=assigned_class_ids)

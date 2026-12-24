@@ -14973,8 +14973,7 @@ function AdminStudentsScreen({ data, school, loading, error, onRetry, onCreate, 
     student_type: "",
     extra_curricular_activity_title_id: "",
     home_address: "",
-    elective_subject_ids: [],
-    excluded_subject_ids: [],
+    subject_ids: [],
     is_active: true,
     student_password: "",
     confirm_student_password: "",
@@ -15089,8 +15088,7 @@ function AdminStudentsScreen({ data, school, loading, error, onRetry, onCreate, 
     student_type: student?.student_type || "",
     extra_curricular_activity_title_id: student?.extra_curricular_activity_title_id || "",
     home_address: student?.home_address || "",
-    elective_subject_ids: (student?.elective_subject_ids || []).map(String),
-    excluded_subject_ids: (student?.excluded_subject_ids || []).map(String),
+    subject_ids: (student?.subject_ids || []).map(String),
     is_active: Boolean(student?.is_active),
     student_password: "",
     confirm_student_password: "",
@@ -15227,8 +15225,7 @@ function AdminStudentsScreen({ data, school, loading, error, onRetry, onCreate, 
         student_type: editForm.student_type.trim(),
         extra_curricular_activity_title_id: editForm.extra_curricular_activity_title_id,
         home_address: editForm.home_address.trim(),
-        elective_subject_ids: editForm.elective_subject_ids,
-        excluded_subject_ids: editForm.excluded_subject_ids,
+        subject_ids: editForm.subject_ids,
         is_active: editForm.is_active,
       };
       if (editForm.admission_date) {
@@ -16068,31 +16065,17 @@ function AdminStudentsScreen({ data, school, loading, error, onRetry, onCreate, 
                         </select>
                       </label>
                       <label className="panel-field full">
-                        Elective Subjects (optional)
+                        Subjects
                         <MultiSelectBox
                           options={subjectOptions}
-                          selected={editForm.elective_subject_ids}
-                          onChange={(values) => setEditForm((p) => ({ ...p, elective_subject_ids: values }))}
+                          selected={editForm.subject_ids}
+                          onChange={(values) => setEditForm((p) => ({ ...p, subject_ids: values }))}
                           labelForOption={(subject) => `${subject.name} (${subject.code})`}
                           groupBy={(subject) => subject.group_label}
                           emptyText="No subjects available yet."
                         />
                         <small className="field-note">
-                          Subjects this student takes in addition to {groupLabels.singular.toLowerCase()}-wide subjects.
-                        </small>
-                      </label>
-                      <label className="panel-field full">
-                        Excluded Subjects (optional)
-                        <MultiSelectBox
-                          options={subjectOptions}
-                          selected={editForm.excluded_subject_ids}
-                          onChange={(values) => setEditForm((p) => ({ ...p, excluded_subject_ids: values }))}
-                          labelForOption={(subject) => `${subject.name} (${subject.code})`}
-                          groupBy={(subject) => subject.group_label}
-                          emptyText="No subjects available yet."
-                        />
-                        <small className="field-note">
-                          {groupLabels.singular}-wide subjects this student does NOT take - they won't see or be able to start exams for these, even though the rest of their {groupLabels.singular.toLowerCase()} does.
+                          The subjects this student actually takes - this is what decides which exams they see, regardless of {groupLabels.singular.toLowerCase()}. Untick a subject to exempt this student from it even if the rest of their {groupLabels.singular.toLowerCase()} takes it, or tick an extra one to add it just for them.
                         </small>
                       </label>
                       <label className="panel-field">

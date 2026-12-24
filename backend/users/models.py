@@ -307,27 +307,17 @@ class StudentProfile(models.Model):
                                        null=True, blank=True)
     current_term = models.ForeignKey('academic.Term', on_delete=models.SET_NULL,
                                       null=True, blank=True)
-    # Subjects this student takes in addition to current_class.subjects (the
-    # department/class's shared subject list) - e.g. two students in the same
-    # "SS2 Science" department both take Physics/Chemistry/Biology from the
-    # class list, but one also takes Further Maths and the other Geography.
-    # Never removes a class subject, only adds to it - see effective_subjects().
-    elective_subjects = models.ManyToManyField(
+    # This student's complete, authoritative subject list - what they
+    # actually take, independent of their class/department's own shared
+    # list. Auto-filled from current_class.subjects the first time a class
+    # is set (see create_student/student_detail), so an admin only has to
+    # touch this to make one student's list differ from their classmates'
+    # (e.g. exempted from Further Maths, or taking an extra elective) - see
+    # effective_subjects().
+    subjects = models.ManyToManyField(
         'academic.Subject',
         blank=True,
-        related_name='elective_students',
-    )
-
-    # The opposite of elective_subjects: a class-wide subject this specific
-    # student does NOT take - e.g. one student in "SS2 Science" is exempted
-    # from Further Maths while the rest of the class still takes it. Only
-    # ever subtracts from current_class.subjects - excluding a subject the
-    # student wasn't taking anyway (not in the class list, not an elective)
-    # does nothing. See effective_subjects().
-    excluded_subjects = models.ManyToManyField(
-        'academic.Subject',
-        blank=True,
-        related_name='excluded_students',
+        related_name='enrolled_students',
     )
 
     # Guardian information
@@ -382,19 +372,12 @@ class StudentProfile(models.Model):
         return f"{self.user.get_full_name()} - {self.student_id}"
 
     def effective_subjects(self):
-        """This student's real subject list: their department/class's shared
-        subjects (minus any this student is individually excluded from),
-        plus their own electives. Use this (not current_class.subjects
-        directly) anywhere that needs "what does THIS student actually
-        take" - e.g. a teacher's score-entry roster for one subject, a
-        student's own subject dropdown, or which exams a student should see
-        (see student_dashboard/StartExamView)."""
-        from academic.models import Subject
-
-        class_subject_ids = list(self.current_class.subjects.values_list("id", flat=True)) if self.current_class_id else []
-        excluded_ids = list(self.excluded_subjects.values_list("id", flat=True))
-        elective_ids = list(self.elective_subjects.values_list("id", flat=True))
-        return Subject.objects.filter(id__in=(set(class_subject_ids) - set(excluded_ids)) | set(elective_ids))
+        """This student's real subject list. Use this (not
+        current_class.subjects directly) anywhere that needs "what does
+        THIS student actually take" - e.g. a teacher's score-entry roster
+        for one subject, a student's own subject dropdown, or which exams a
+        student should see (see student_dashboard/StartExamView)."""
+        return self.subjects.all()
 
 
 def school_code_letters(school):
