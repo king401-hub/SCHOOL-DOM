@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- net48, not net40: the test HOST process just needs to be able to load and call
+         into the net40 SchoolDom.Cbt.Win7 assembly (.NET Framework versions are
+         binary-compatible upward within the 4.x line), and Microsoft.NET.Test.Sdk's
+         automatic test-adapter wiring for `dotnet test` only reliably kicks in on
+         net462+ - net40 left `dotnet test` unable to auto-discover the NUnit adapter
+         (confirmed; only a manual `dotnet vstest ... /TestAdapterPath:...` found it). -->
+    <TargetFramework>net48</TargetFramework>
+    <!-- SchoolDom.Cbt.Win7 is x86-only (PlatformTarget=x86 in both its configs), so the
+         test host process must also be x86 or it cannot load that assembly at all. -->
+    <PlatformTarget>x86</PlatformTarget>
+    <IsPackable>false</IsPackable>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Dev-time only: supplies the .NET Framework 4.0 reference assemblies via NuGet,
+         same reasoning as in SchoolDom.Cbt.Win7.csproj. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies">
+      <Version>1.0.3</Version>
+      <PrivateAssets>All</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.5.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SchoolDom.Cbt.Win7\SchoolDom.Cbt.Win7.csproj" />
+  </ItemGroup>
+
+</Project>

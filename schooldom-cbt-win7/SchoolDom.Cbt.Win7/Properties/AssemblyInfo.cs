@@ -1,5 +1,12 @@
 ﻿using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+
+// Lets SchoolDom.Cbt.Win7.Tests call internal members directly (LocalStore's
+// test-only folder constructor, LanServerService's internal-for-testing
+// StartSession/BeginExam/GroupExamsForStudent/SubmitGroupSession overloads)
+// instead of needing reflection.
+[assembly: InternalsVisibleTo("SchoolDom.Cbt.Win7.Tests")]
 
 [assembly: AssemblyTitle("SchoolDom Admin Sync Win7")]
 [assembly: AssemblyDescription("Windows 7-compatible SchoolDom admin sync client")]
