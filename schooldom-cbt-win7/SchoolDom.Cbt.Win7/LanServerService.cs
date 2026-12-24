@@ -1018,6 +1018,7 @@ namespace SchoolDom.Cbt.Win7
                 { "start_date", exam.StartsAt ?? "" },
                 { "end_date", exam.EndsAt ?? "" },
                 { "interface_style", string.IsNullOrWhiteSpace(exam.InterfaceStyle) ? "classic" : exam.InterfaceStyle },
+                { "group_id", exam.GroupId ?? "" },
             };
         }
 
