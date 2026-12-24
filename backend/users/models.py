@@ -361,6 +361,11 @@ class StudentProfile(models.Model):
     # streak triggers a fresh SMS.
     inactivity_follow_up_sms_sent_for = models.DateField(null=True, blank=True)
 
+    # Calendar year the birthday SMS was last sent for - lets the daily job
+    # send exactly one SMS per student per birthday instead of resending on
+    # every run that happens to fall on the same day.
+    last_birthday_sms_year = models.PositiveSmallIntegerField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
