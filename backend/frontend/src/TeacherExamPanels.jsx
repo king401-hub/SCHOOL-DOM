@@ -2653,6 +2653,73 @@ function ExamGroupQuestionRow({ question, index, examFormat, onUpdate, onRemove 
   );
 }
 
+function ExamGroupDocumentImport({ onImport }) {
+  const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState("");
+  const [importFeedback, setImportFeedback] = useState("");
+
+  const handleImportFile = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await readImportFileText(file);
+      setImportText(text);
+      setImportError("");
+      setImportFeedback(`${file.name} converted to editable text. Review it, then import.`);
+    } catch (fileError) {
+      setImportFeedback("");
+      setImportError(fileError.message || "Could not read the selected file.");
+    }
+    event.target.value = "";
+  };
+
+  const importQuestions = () => {
+    setImportError("");
+    setImportFeedback("");
+    try {
+      const importedQuestions = parseImportedQuestions(importText);
+      onImport(importedQuestions);
+      setImportText("");
+      setImportFeedback(`${importedQuestions.length} question${importedQuestions.length === 1 ? "" : "s"} imported.`);
+    } catch (importParseError) {
+      setImportError(importParseError.message || "Could not import questions.");
+    }
+  };
+
+  return (
+    <div className="standard-question-import">
+      <div className="cbt-bank-picker-head">
+        <div>
+          <h4>Paste or upload questions</h4>
+          <p>Import MCQs from a document (DOCX, PDF, CSV, TXT) or paste them in, the same way you would for a normal exam.</p>
+        </div>
+        <div className="table-actions-inline">
+          <label className="table-action file-action">
+            Choose file
+            <input type="file" accept=".csv,.tsv,.txt,.tdx,.json,.qti,.xml,.docx,.pdf" onChange={handleImportFile} />
+          </label>
+          <button type="button" className="table-action active" onClick={importQuestions}>
+            Import questions
+          </button>
+        </div>
+      </div>
+      <textarea
+        className="standard-import-textarea"
+        value={importText}
+        onChange={(event) => {
+          setImportText(event.target.value);
+          setImportError("");
+          setImportFeedback("");
+        }}
+        placeholder={IMPORT_SAMPLE}
+        rows={8}
+      />
+      {importError ? <p className="form-feedback error">{importError}</p> : null}
+      {importFeedback ? <p className="form-feedback success">{importFeedback}</p> : null}
+    </div>
+  );
+}
+
 function ExamGroupSubjectPanel({ session, row, subjectOptions, timingMode, onUpdateRow, onRemoveRow, canRemove }) {
   const updateQuestion = (questionId, patch) => {
     onUpdateRow(row.rowId, {
@@ -2668,6 +2735,13 @@ function ExamGroupSubjectPanel({ session, row, subjectOptions, timingMode, onUpd
     onUpdateRow(row.rowId, { questions: row.questions.filter((item) => item.id !== questionId) });
   };
   const existingBankIds = row.questions.map((item) => item.cbtBankQuestionId).filter(Boolean);
+  const addFromImport = (importedQuestions) => {
+    onUpdateRow(row.rowId, {
+      questions: row.questions.length === 1 && isBlankBuilderQuestion(row.questions[0])
+        ? importedQuestions
+        : [...row.questions, ...importedQuestions],
+    });
+  };
 
   return (
     <article className="app-panel eg-subject-panel">
@@ -2706,6 +2780,8 @@ function ExamGroupSubjectPanel({ session, row, subjectOptions, timingMode, onUpd
         existingBankIds={existingBankIds}
         onImport={(imported) => onUpdateRow(row.rowId, { questions: [...row.questions, ...imported] })}
       />
+
+      {row.examFormat === "objective" ? <ExamGroupDocumentImport onImport={addFromImport} /> : null}
 
       <div className="exam-builder-list">
         {row.questions.map((question, index) => (
@@ -2752,6 +2828,7 @@ export function ExamGroupBuilder({
     startDate: "",
     endDate: "",
     instructions: "",
+    randomizeQuestions: true,
   });
   const [rows, setRows] = useState([newExamGroupRow()]);
   const [saving, setSaving] = useState(false);
@@ -2803,6 +2880,7 @@ export function ExamGroupBuilder({
         start_date: makeDateTime(groupForm.startDate),
         end_date: makeDateTime(groupForm.endDate),
         instructions: groupForm.instructions,
+        shuffle_questions: groupForm.randomizeQuestions,
         is_published: publish,
         subjects: rows.map((row) => ({
           subject_id: row.subjectId,
@@ -2881,6 +2959,14 @@ export function ExamGroupBuilder({
           <label className="panel-field full">
             Instructions for Students
             <textarea value={groupForm.instructions} onChange={(event) => setGroupField("instructions", event.target.value)} rows={3} />
+          </label>
+          <label className="panel-field full checkbox-field">
+            <input
+              type="checkbox"
+              checked={groupForm.randomizeQuestions}
+              onChange={(event) => setGroupField("randomizeQuestions", event.target.checked)}
+            />
+            Shuffle the questions for each student, for every subject in this group
           </label>
         </div>
       </article>
