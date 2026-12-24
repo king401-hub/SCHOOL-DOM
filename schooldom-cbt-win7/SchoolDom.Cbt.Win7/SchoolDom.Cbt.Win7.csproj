@@ -37,6 +37,17 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Dev-time only: supplies the .NET Framework 4.0 reference assemblies via
+         NuGet so this project builds with just the modern dotnet SDK, without
+         needing the full .NET Framework 4.0 Developer/Targeting Pack installed
+         (the IDE install above already has it; CI/other machines may not). No
+         effect on the compiled output or its runtime requirements. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies">
+      <Version>1.0.3</Version>
+      <PrivateAssets>All</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="System" />
     <Reference Include="System.Configuration" />
     <Reference Include="System.Core" />

@@ -126,10 +126,14 @@ namespace SchoolDom.Cbt.Win7
         // reads this once, at session creation, to compute that session's own
         // QuestionOrder (see SessionRecord.QuestionOrder below).
         public bool ShuffleQuestions { get; set; }
+        // Synced from the cloud's exam.interface_style - "classic" (default), "jamb",
+        // or "waec". Read by the student app to pick which screen renders this exam.
+        public string InterfaceStyle { get; set; }
 
         public ExamRecord()
         {
             Questions = new List<QuestionRecord>();
+            InterfaceStyle = "classic";
         }
     }
 

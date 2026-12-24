@@ -32,6 +32,9 @@ namespace SchoolDom.StudentCbt.Win7
         private Dictionary<string, object> _answers = new Dictionary<string, object>();
         private int _current;
         private bool _examMode;
+        // WAEC-style mode only ("Mark for Review") - which question ids the student has
+        // flagged to revisit. Unused (and harmless) in classic mode.
+        private readonly HashSet<string> _markedForReview = new HashSet<string>();
         private bool _submitting;
         private bool _calculatorOpen;
         private bool _dialogOpen;
@@ -1197,11 +1200,16 @@ namespace SchoolDom.StudentCbt.Win7
             _offlineSince = null;
             _pendingAutoSubmit = false;
             _lastSaveSecond = -1;
+            _markedForReview.Clear();
             TopMost = true;
             FormBorderStyle = FormBorderStyle.None;
             WindowState = FormWindowState.Maximized;
             _timer.Start();
-            ShowExam();
+            // "jamb" is a separate shared-timer/subject-tab mode not built yet (Phase 2) -
+            // until it ships, a jamb-styled exam falls back to classic so nothing breaks if
+            // one syncs down early.
+            if (Value(_exam, "interface_style", "InterfaceStyle") == "waec") ShowWaecExam();
+            else ShowExam();
         }
 
         private void ShowExam()
@@ -1394,6 +1402,269 @@ namespace SchoolDom.StudentCbt.Win7
             footer.Controls.Add(prev);
             var next = PrimaryButton(_current == _questions.Count - 1 ? "Review" : "Next", main.Width - 164, 18, 120);
             next.Click += (s, e) => { SaveCurrentAnswer(main); if (_current < _questions.Count - 1) _current++; ShowExam(); };
+            footer.Controls.Add(next);
+        }
+
+        // Parallel to ShowExam()/RenderQuestion() above, not a modification of them, so the
+        // classic flow keeps zero regression risk. Reuses the same underlying session/timer/
+        // answer state (_session, _answers, _current, _questions, TimerTick, SaveCurrentAnswer,
+        // BuildQuestionHtml) since a WAEC-style exam is still exactly one Exam/one session,
+        // just re-skinned with a WAEC-like header, a Simulation badge, a three-state
+        // (Answered / Not Answered / Marked for Review) question grid, and boxed option rows.
+        private void ShowWaecExam()
+        {
+            _root.Controls.Clear();
+            _questionPanel = null;
+            _questionWebView = null;
+            var headerWidth = Math.Max(960, ClientSize.Width);
+            var header = new Panel { Dock = DockStyle.Top, Height = 108, BackColor = Palette.Navy };
+            header.Controls.Add(Label("THE WEST AFRICAN EXAMINATIONS COUNCIL", 22, 8, 13, true, Math.Max(420, headerWidth - 560), Color.White));
+            header.Controls.Add(Label("COMPUTER-BASED TEST", 22, 32, 10, false, Math.Max(420, headerWidth - 560), Palette.SoftText));
+            header.Controls.Add(Label(Value(_exam, "title", "Title") + "   \u2014   " + Value(_exam, "subject", "Subject"), 22, 54, 10, false, Math.Max(420, headerWidth - 560), Palette.SoftText));
+            var simBadge = new Panel { Left = 22, Top = 78, Width = 440, Height = 22, BackColor = Palette.Coral };
+            simBadge.Controls.Add(new Label
+            {
+                Text = "SIMULATION \u2014 NOT AN OFFICIAL WAEC PLATFORM",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                UseCompatibleTextRendering = true
+            });
+            header.Controls.Add(simBadge);
+            var calcTop = SecondaryButton("Calculator", Math.Max(520, headerWidth - 350), 14, 126);
+            calcTop.Click += (s, e) => ShowCalculator();
+            header.Controls.Add(calcTop);
+            _lanLabel = Label("LAN: Connected", Math.Max(520, headerWidth - 350), 60, 9, false, 260, Palette.SoftText);
+            header.Controls.Add(_lanLabel);
+            _timeLabel = Label(TimeText(), Math.Max(748, headerWidth - 210), 16, 14, true, 200, Color.White);
+            header.Controls.Add(_timeLabel);
+            _root.Controls.Add(header);
+
+            var content = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Background };
+            var availableWidth = Math.Max(960, ClientSize.Width);
+            var availableHeight = Math.Max(620, ClientSize.Height - header.Height);
+            var sideWidth = 300;
+            var gap = 24;
+            var mainWidth = Math.Min(820, availableWidth - sideWidth - gap - 96);
+            var top = 90;
+            var cardHeight = Math.Max(560, availableHeight - top - 40);
+            var totalWidth = sideWidth + gap + mainWidth;
+            var left = Math.Max(24, (availableWidth - totalWidth) / 2);
+            var side = Card(left, top, sideWidth, cardHeight);
+            var main = Card(left + sideWidth + gap, top, mainWidth, cardHeight);
+            content.Controls.Add(side);
+            content.Controls.Add(main);
+            _root.Controls.Add(content);
+
+            const int studentBadgeWidth = 242;
+            side.Controls.Add(CreateLargeStudentBadge((sideWidth - studentBadgeWidth) / 2, 20));
+            var legendTop = 166;
+            side.Controls.Add(Label("Legend", 18, legendTop, 10, true, 260, Palette.Muted));
+            legendTop += 22;
+            Action<string, Color, Color> legendRow = (text, back, border) =>
+            {
+                var swatch = new Panel { Left = 18, Top = legendTop + 2, Width = 18, Height = 18, BackColor = back, BorderStyle = BorderStyle.FixedSingle };
+                side.Controls.Add(swatch);
+                side.Controls.Add(Label(text, 42, legendTop, 9, false, 230, Palette.Text));
+                legendTop += 24;
+            };
+            legendRow("Answered", Palette.GreenSoft, Palette.Green);
+            legendRow("Not Answered", Palette.LightButton, Palette.Border);
+            legendRow("Marked for Review", Palette.AmberSoft, Palette.Amber);
+            legendTop += 6;
+
+            side.Controls.Add(Label("Questions", 18, legendTop, 11, true, 260, Palette.Text));
+            legendTop += 24;
+            var navTop = legendTop;
+            var questionNav = new Panel { Left = 18, Top = navTop, Width = 264, Height = Math.Max(170, cardHeight - navTop - 118), AutoScroll = true, BorderStyle = BorderStyle.None };
+            for (var i = 0; i < _questions.Count; i++)
+            {
+                var index = i;
+                var qid = QuestionId(_questions[i], i);
+                var marked = _markedForReview.Contains(qid);
+                var answered = _answers.ContainsKey(qid);
+                var button = new Button
+                {
+                    Text = (i + 1).ToString(),
+                    Left = (i % 5) * 50,
+                    Top = (i / 5) * 42,
+                    Width = 44,
+                    Height = 36,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = marked ? Palette.AmberSoft : (answered ? Palette.GreenSoft : Palette.LightButton),
+                    ForeColor = Palette.Text,
+                    Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                    TextAlign = ContentAlignment.MiddleCenter
+                };
+                button.FlatAppearance.BorderColor = marked ? Palette.Amber : Palette.Border;
+                if (i == _current) { button.BackColor = Palette.Blue; button.ForeColor = Color.White; button.FlatAppearance.BorderColor = Palette.Blue; }
+                button.Click += (s, e) => { SaveCurrentAnswer(main); _current = index; ShowWaecExam(); };
+                questionNav.Controls.Add(button);
+            }
+            side.Controls.Add(questionNav);
+
+            var reviewBtn = SecondaryButton("REVIEW MARKED", 18, navTop + questionNav.Height + 8, 264);
+            reviewBtn.Click += (s, e) =>
+            {
+                SaveCurrentAnswer(main);
+                if (_markedForReview.Count == 0) { MessageBox.Show(this, "No questions are marked for review.", "Review Marked"); return; }
+                for (var i = 0; i < _questions.Count; i++)
+                {
+                    if (_markedForReview.Contains(QuestionId(_questions[i], i))) { _current = i; break; }
+                }
+                ShowWaecExam();
+            };
+            side.Controls.Add(reviewBtn);
+
+            var submit = PrimaryButton("Submit Exam", 18, cardHeight - 58, 264);
+            submit.Click += (s, e) => SubmitExam();
+            side.Controls.Add(submit);
+
+            RenderWaecQuestion(main);
+        }
+
+        private void RenderWaecQuestion(Panel main)
+        {
+            _questionPanel = main;
+            var question = _questions[_current];
+            var qid = QuestionId(question, _current);
+            var body = new Panel { Left = 0, Top = 0, Width = main.Width, Height = main.Height - 82, AutoScroll = true, BackColor = Color.White };
+            var footer = new Panel { Left = 0, Top = main.Height - 82, Width = main.Width, Height = 80, BackColor = Color.White };
+            main.Controls.Add(body);
+            main.Controls.Add(footer);
+
+            var innerWidth = main.Width - 64;
+            body.Controls.Add(Label("QUESTION " + (_current + 1) + " OF " + _questions.Count, 32, 24, 10, true, 400, Palette.Muted));
+            var markToggle = new CheckBox
+            {
+                Text = "Mark for Review",
+                Left = main.Width - 32 - 180,
+                Top = 20,
+                Width = 180,
+                Height = 26,
+                Appearance = Appearance.Button,
+                FlatStyle = FlatStyle.Flat,
+                Checked = _markedForReview.Contains(qid),
+                BackColor = _markedForReview.Contains(qid) ? Palette.AmberSoft : Palette.LightButton,
+                ForeColor = Palette.Amber,
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+            markToggle.FlatAppearance.BorderColor = Palette.Amber;
+            markToggle.CheckedChanged += (s, e) =>
+            {
+                if (markToggle.Checked) _markedForReview.Add(qid); else _markedForReview.Remove(qid);
+                markToggle.BackColor = markToggle.Checked ? Palette.AmberSoft : Palette.LightButton;
+            };
+            body.Controls.Add(markToggle);
+
+            var passageGroup = Raw(question, "group", "Group") as Dictionary<string, object>;
+            var passageTitle = passageGroup != null ? Value(passageGroup, "title", "Title") : "";
+            var passageText = passageGroup != null ? Value(passageGroup, "passage_text", "PassageText") : "";
+            var passageImage = LocalizeDataImage(passageGroup != null ? Value(passageGroup, "image", "Image") : "");
+            var questionText = Value(question, "text", "Text");
+            var questionImage = LocalizeDataImage(Value(question, "image", "Image"));
+
+            const int webViewInitialHeight = 90;
+            const int minQuestionAreaHeight = 40;
+            _questionWebView = new WebBrowser
+            {
+                Left = 32,
+                Top = 58,
+                Width = innerWidth,
+                Height = webViewInitialHeight,
+                ScrollBarsEnabled = false,
+                AllowNavigation = false,
+                WebBrowserShortcutsEnabled = false,
+                IsWebBrowserContextMenuEnabled = false,
+                BackColor = Color.White
+            };
+            body.Controls.Add(_questionWebView);
+
+            var type = Value(question, "type", "Type").ToLowerInvariant();
+            var options = JsonUtil.List(Raw(question, "options", "Options")).Select(JsonUtil.Text).Where(x => x.Length > 0).ToList();
+            var isFreeText = type == "essay" || type == "theory" || type == "fill_blank" || type == "fill_in_the_blank" || !options.Any();
+            var answerAreaHeight = isFreeText ? 230 : Math.Max(70, options.Count * 60 + 20);
+
+            var answerContainer = new Panel { Left = 0, Top = 58 + webViewInitialHeight + 16, Width = main.Width, Height = answerAreaHeight, BackColor = Color.White };
+            body.Controls.Add(answerContainer);
+
+            if (isFreeText)
+            {
+                var answer = new TextBox
+                {
+                    Left = 32,
+                    Top = 0,
+                    Width = innerWidth,
+                    Height = 190,
+                    Multiline = true,
+                    ScrollBars = ScrollBars.Vertical,
+                    Tag = "answer",
+                    Font = ReadableExamFont(12, false),
+                    ForeColor = Palette.Text,
+                    BackColor = Color.White
+                };
+                object saved;
+                if (_answers.TryGetValue(qid, out saved)) answer.Text = JsonUtil.Text(saved);
+                answerContainer.Controls.Add(answer);
+            }
+            else
+            {
+                for (var i = 0; i < options.Count; i++)
+                {
+                    var optionBox = new Panel
+                    {
+                        Left = 32,
+                        Top = i * 60,
+                        Width = innerWidth - 8,
+                        Height = 52,
+                        BackColor = Color.White,
+                        BorderStyle = BorderStyle.FixedSingle
+                    };
+                    var option = new RadioButton
+                    {
+                        Left = 10,
+                        Top = 6,
+                        Width = optionBox.Width - 20,
+                        Height = 40,
+                        Text = ((char)('A' + i)) + ". " + NormalizeMathTextPlain(options[i]),
+                        Tag = "answer:" + i,
+                        Font = ReadableExamFont(12, false),
+                        ForeColor = Palette.Text,
+                        BackColor = Color.White,
+                        UseCompatibleTextRendering = true,
+                        Enabled = true
+                    };
+                    object saved;
+                    option.Checked = _answers.TryGetValue(qid, out saved) && JsonUtil.Text(saved) == i.ToString();
+                    option.CheckedChanged += (s, e) => SaveCurrentAnswer(main);
+                    optionBox.Controls.Add(option);
+                    answerContainer.Controls.Add(optionBox);
+                }
+            }
+
+            _questionWebView.DocumentCompleted += (s, e) =>
+            {
+                try
+                {
+                    if (_questionWebView.Document?.Body != null)
+                    {
+                        var loadedHeight = Math.Max(minQuestionAreaHeight, _questionWebView.Document.Body.ScrollRectangle.Height + 24);
+                        _questionWebView.Height = loadedHeight;
+                        answerContainer.Top = 58 + loadedHeight + 16;
+                    }
+                }
+                catch { }
+            };
+            _questionWebView.DocumentText = BuildQuestionHtml(passageTitle, passageText, passageImage, questionText, questionImage);
+
+            var prev = SecondaryButton("Previous", 32, 18, 120);
+            prev.Enabled = _current > 0;
+            prev.Click += (s, e) => { SaveCurrentAnswer(main); _current--; ShowWaecExam(); };
+            footer.Controls.Add(prev);
+            var next = PrimaryButton(_current == _questions.Count - 1 ? "Review" : "Next", main.Width - 164, 18, 120);
+            next.Click += (s, e) => { SaveCurrentAnswer(main); if (_current < _questions.Count - 1) _current++; ShowWaecExam(); };
             footer.Controls.Add(next);
         }
 

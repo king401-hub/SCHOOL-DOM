@@ -977,6 +977,8 @@ export function TeacherExamBuilder({
   const [isPublished, setIsPublished] = useState(Boolean(initialExam?.is_published));
   const [pendingPublish, setPendingPublish] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [interfaceStyle, setInterfaceStyle] = useState(initialExam?.interface_style || "classic");
+  const isNonK12School = (session?.school?.school_type || session?.school?.schoolType || "k12") === "non_k12";
 
   // The single source of truth for "does this exam already exist
   // server-side" - starts from initialExam?.id, and setExamId below updates
@@ -1358,6 +1360,7 @@ export function TeacherExamBuilder({
       // instead - see review_result_batch-style separation in exam_detail.
       if (canPublishExam) {
         payload.is_published = true;
+        payload.interface_style = interfaceStyle;
       } else {
         payload.notify_admin = true;
       }
@@ -2399,6 +2402,9 @@ export function TeacherExamBuilder({
               </div>
               <button type="button" className="edit-modal-close" onClick={() => setPendingPublish(false)} aria-label="Close">×</button>
             </div>
+            {canPublishExam && isNonK12School ? (
+              <ExamInterfaceStylePicker value={interfaceStyle} onChange={setInterfaceStyle} />
+            ) : null}
             <div className="panel-form-actions">
               <button type="button" onClick={confirmPublishExam} disabled={publishing}>
                 {publishing ? <><Spinner size={14} /> {canPublishExam ? "Publishing..." : "Sending..."}</> : canPublishExam ? "Publish Exam" : "Send to Admin"}
@@ -2653,6 +2659,61 @@ function ExamGroupQuestionRow({ question, index, examFormat, onUpdate, onRemove 
   );
 }
 
+const EXAM_INTERFACE_STYLE_OPTIONS = [
+  {
+    value: "classic",
+    label: "SchoolDom Classic",
+    description: "The familiar SchoolDom exam screen students already use.",
+  },
+  {
+    value: "jamb",
+    label: "JAMB-style",
+    description: "One shared timer with a subject tab bar to switch between subjects, matching the real JAMB UTME screen.",
+  },
+  {
+    value: "waec",
+    label: "WAEC-style",
+    description: "One subject at a time with a Mark for Review sidebar, matching the real WAEC CBT screen.",
+  },
+];
+
+// Shown to a Non K-12 admin right before they publish an exam or exam group -
+// lets them pick which student-facing CBT interface to simulate. See
+// Exam.interface_style/ExamGroup.interface_style.
+function ExamInterfaceStylePicker({ value, onChange }) {
+  return (
+    <div className="exam-interface-style-picker">
+      <p className="exam-interface-style-picker-label">Student interface for this exam</p>
+      <div className="exam-interface-style-options">
+        {EXAM_INTERFACE_STYLE_OPTIONS.map((option) => (
+          <label
+            key={option.value}
+            className={`exam-interface-style-option${value === option.value ? " selected" : ""}`}
+          >
+            <input
+              type="radio"
+              name="exam-interface-style"
+              value={option.value}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+            />
+            <span className={`exam-interface-style-preview exam-interface-style-preview-${option.value}`} aria-hidden="true" />
+            <span className="exam-interface-style-option-text">
+              <strong>{option.label}</strong>
+              <small>{option.description}</small>
+            </span>
+          </label>
+        ))}
+      </div>
+      {value !== "classic" ? (
+        <p className="exam-interface-style-disclaimer">
+          Simulation only — not affiliated with or endorsed by WAEC or JAMB.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function ExamGroupDocumentImport({ onImport }) {
   const [importText, setImportText] = useState("");
   const [importError, setImportError] = useState("");
@@ -2835,6 +2896,9 @@ export function ExamGroupBuilder({
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const [createdPin, setCreatedPin] = useState(null);
+  const [interfaceStyle, setInterfaceStyle] = useState("classic");
+  const [pendingGroupPublish, setPendingGroupPublish] = useState(false);
+  const isNonK12School = (session?.school?.school_type || session?.school?.schoolType || "k12") === "non_k12";
 
   const setGroupField = (field, value) => setGroupForm((previous) => ({ ...previous, [field]: value }));
   const updateRow = (rowId, patch) => setRows((previous) => previous.map((row) => (row.rowId === rowId ? { ...row, ...patch } : row)));
@@ -2882,6 +2946,7 @@ export function ExamGroupBuilder({
         instructions: groupForm.instructions,
         shuffle_questions: groupForm.randomizeQuestions,
         is_published: publish,
+        interface_style: interfaceStyle,
         subjects: rows.map((row) => ({
           subject_id: row.subjectId,
           exam_format: row.examFormat,
@@ -2989,10 +3054,46 @@ export function ExamGroupBuilder({
         <button type="button" disabled={saving} onClick={() => submitGroup({ publish: false })}>
           {saving ? <><Spinner /> Saving...</> : "Save Draft"}
         </button>
-        <button type="button" className="btn-secondary" disabled={saving} onClick={() => submitGroup({ publish: true })}>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={saving}
+          onClick={() => { if (isNonK12School) setPendingGroupPublish(true); else submitGroup({ publish: true }); }}
+        >
           Publish Exam Group
         </button>
       </div>
+
+      {pendingGroupPublish ? (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="publish-exam-group-title"
+          onClick={(event) => { if (event.target === event.currentTarget) setPendingGroupPublish(false); }}
+        >
+          <article className="app-panel edit-modal-card" style={{ maxWidth: "28rem" }}>
+            <div className="edit-modal-head">
+              <div>
+                <h3 id="publish-exam-group-title">Publish this Exam Group?</h3>
+                <p>Once published, eligible students will be able to access every subject with the shared Exam PIN.</p>
+              </div>
+              <button type="button" className="edit-modal-close" onClick={() => setPendingGroupPublish(false)} aria-label="Close">×</button>
+            </div>
+            <ExamInterfaceStylePicker value={interfaceStyle} onChange={setInterfaceStyle} />
+            <div className="panel-form-actions">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => { setPendingGroupPublish(false); submitGroup({ publish: true }); }}
+              >
+                {saving ? <><Spinner size={14} /> Publishing...</> : "Publish Exam Group"}
+              </button>
+              <button type="button" className="btn-secondary" onClick={() => setPendingGroupPublish(false)} disabled={saving}>Cancel</button>
+            </div>
+          </article>
+        </div>
+      ) : null}
 
       {createdPin ? (
         <div className="modal-overlay" role="dialog" aria-modal="true" onClick={(event) => { if (event.target === event.currentTarget) setCreatedPin(null); }}>

@@ -1070,6 +1070,27 @@ def _is_non_k12_school(user):
     return bool(school and (getattr(school, "school_type", "k12") or "k12") == SchoolTenant.NON_K12)
 
 
+def _resolve_interface_style(request, user, current=Exam.INTERFACE_CLASSIC):
+    """Reads an optional interface_style from the request for an Exam/ExamGroup
+    create or update. Returns (value, None) to proceed, or (None, Response) with
+    a 400 ready to return as-is. Only a Non K-12 school may choose the simulated
+    JAMB/WAEC student interfaces - see _is_non_k12_school."""
+    if "interface_style" not in request.data:
+        return current, None
+    value = str(request.data.get("interface_style") or Exam.INTERFACE_CLASSIC).strip().lower()
+    if value not in dict(Exam.INTERFACE_STYLE_CHOICES):
+        return None, Response(
+            {"success": False, "message": "interface_style must be one of: classic, jamb, waec."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if value != Exam.INTERFACE_CLASSIC and not _is_non_k12_school(user):
+        return None, Response(
+            {"success": False, "message": "Only Non K-12 schools can choose a simulated exam interface."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return value, None
+
+
 # K-12 term-length cap (school_settings' term_start_date/term_end_date):
 # calendar-correct "3 months and 15 days", not a flat 105-day count, so a
 # term starting near a long month doesn't get a shorter allowance than one
@@ -6544,6 +6565,77 @@ def send_automatic_inactivity_follow_up_sms(school):
     return sent
 
 
+def _student_birthday_sms_message(student_name, guardian_name, school_name):
+    greeting = guardian_name or "Parent/Guardian"
+    return (
+        f"Dear {greeting}, {school_name} wishes {student_name} a very happy birthday today! "
+        f"We hope it's a wonderful, joyful day."
+    )
+
+
+def send_student_birthday_sms(school):
+    """Text each guardian once, on the student's actual birthday (User.date_of_birth's
+    month and day matching today), congratulating the family on behalf of the school.
+    Skipped entirely while no Term is active for this school (see Term.is_active
+    elsewhere in this codebase, e.g. attendance_analytics.services.active_term) -
+    a birthday during a school break/holiday shouldn't trigger a text any more than
+    attendance should. One SMS per student per calendar year, tracked via
+    StudentProfile.last_birthday_sms_year so re-running this job later the same day
+    (or any day before next year) never double-texts. Gated by
+    settings.BIRTHDAY_SMS_ENABLED so this can be paused without a code change, same
+    as every other daily SMS cron in this file."""
+    if not getattr(settings, "BIRTHDAY_SMS_ENABLED", True):
+        return 0
+
+    from rfid_attendance.services import _legacy_tenant_for_attendance
+    from finance.models import SmsMessageLog
+    from finance.services import (
+        InsufficientSmsCreditsError,
+        SmsWalletLockedError,
+        normalize_phone_number,
+        send_wallet_sms,
+    )
+
+    legacy_tenant = _legacy_tenant_for_attendance(school)
+    if not Term.objects.filter(tenant=legacy_tenant, is_active=True).exists():
+        return 0
+
+    today = timezone.localdate()
+    candidates = StudentProfile.objects.select_related("user").filter(
+        user__tenant=school, user__role="student", user__is_active=True,
+        user__date_of_birth__isnull=False,
+    )
+
+    school_name = getattr(school, "name", "the school")
+    sent = 0
+    for profile in candidates:
+        dob = profile.user.date_of_birth
+        if (dob.month, dob.day) != (today.month, today.day):
+            continue
+        if profile.last_birthday_sms_year == today.year:
+            continue
+        phone = normalize_phone_number(profile.guardian_phone) if profile.guardian_phone else ""
+        if not phone:
+            continue
+
+        student_name = profile.user.get_full_name() or profile.user.email
+        message = _student_birthday_sms_message(student_name, profile.guardian_name, school_name)
+        try:
+            log = send_wallet_sms(
+                school, phone, message, category=SmsMessageLog.BIRTHDAY,
+                narration="Student birthday",
+            )
+        except (InsufficientSmsCreditsError, SmsWalletLockedError):
+            continue
+        if log.delivery_status not in (SmsMessageLog.SENT, SmsMessageLog.DELIVERED):
+            continue
+
+        profile.last_birthday_sms_year = today.year
+        profile.save(update_fields=["last_birthday_sms_year"])
+        sent += 1
+    return sent
+
+
 def _school_guardian_directory(school):
     """{normalized_phone: display_name} for every distinct guardian phone at
     this school (first or second guardian on any active student), built from
@@ -10996,6 +11088,7 @@ def _exam_group_summary_payload(group, user):
         "instructions": group.instructions,
         "shuffle_questions": group.shuffle_questions,
         "is_published": group.is_published,
+        "interface_style": group.interface_style,
         "subject_count": len(members),
         "subjects": [
             {
@@ -11032,6 +11125,7 @@ def _exam_editor_payload(exam, request=None):
         "shuffle_questions": exam.shuffle_questions,
         "show_results_immediately": exam.show_results_immediately,
         "is_published": exam.is_published,
+        "interface_style": exam.interface_style,
         "updated_at": exam.updated_at,
         "question_count": len(questions),
         "questions": [
@@ -12764,6 +12858,10 @@ def create_exam(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    interface_style, interface_style_error = _resolve_interface_style(request, request.user)
+    if interface_style_error:
+        return interface_style_error
+
     # Created once and shared (via M2M) across every class's exam below,
     # rather than duplicated per class - same content, one set of uploaded
     # images/attachments read exactly once. A later edit to a shared
@@ -12803,6 +12901,7 @@ def create_exam(request):
             shuffle_questions=shuffle_questions,
             show_results_immediately=False,
             is_published=is_published,
+            interface_style=interface_style,
             tenant=tenant_obj,
             term=term,
             academic_year=academic_year,
@@ -12822,6 +12921,7 @@ def create_exam(request):
             "end_date": exam.end_date,
             "duration_minutes": exam.duration_minutes,
             "is_published": exam.is_published,
+            "interface_style": exam.interface_style,
             "assessment_type": assessment_type,
             "exam_format": exam.exam_format,
             "question_count": len(created_questions),
@@ -12986,6 +13086,18 @@ def exam_detail(request, exam_id):
             exam.is_published = _to_bool(request.data.get("is_published"), default=exam.is_published)
             update_fields.append("is_published")
 
+    if "interface_style" in request.data:
+        if request.user.role not in ADMIN_ROLES:
+            return Response(
+                {"success": False, "message": "Only administrators can set the exam interface style."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        interface_style, interface_style_error = _resolve_interface_style(request, request.user, current=exam.interface_style)
+        if interface_style_error:
+            return interface_style_error
+        exam.interface_style = interface_style
+        update_fields.append("interface_style")
+
     teacher_update_needs_admin_review = request.user.role == "teacher"
     if teacher_update_needs_admin_review and exam.is_published:
         exam.is_published = False
@@ -13089,6 +13201,10 @@ def create_exam_group(request):
 
     is_published = _to_bool(request.data.get("is_published"), default=False)
 
+    interface_style, interface_style_error = _resolve_interface_style(request, request.user)
+    if interface_style_error:
+        return interface_style_error
+
     raw_subjects = request.data.get("subjects")
     if isinstance(raw_subjects, str):
         try:
@@ -13171,6 +13287,7 @@ def create_exam_group(request):
             instructions=group_instructions,
             shuffle_questions=shuffle_questions,
             is_published=is_published,
+            interface_style=interface_style,
             tenant=tenant_obj,
         )
         for subject_item in validated_subjects:
@@ -13187,6 +13304,7 @@ def create_exam_group(request):
                 instructions=subject_item["instructions"] or group_instructions,
                 shuffle_questions=shuffle_questions,
                 is_published=is_published,
+                interface_style=interface_style,
                 tenant=tenant_obj,
                 group=group,
                 term=active_term,
@@ -13290,6 +13408,13 @@ def exam_group_detail(request, group_id):
         group.is_published = _to_bool(request.data.get("is_published"), default=group.is_published)
         update_fields.append("is_published")
 
+    if "interface_style" in request.data:
+        interface_style, interface_style_error = _resolve_interface_style(request, request.user, current=group.interface_style)
+        if interface_style_error:
+            return interface_style_error
+        group.interface_style = interface_style
+        update_fields.append("interface_style")
+
     if update_fields:
         if "start_date" in update_fields or "end_date" in update_fields:
             if not group.start_date or not group.end_date or group.end_date <= group.start_date:
@@ -13309,6 +13434,8 @@ def exam_group_detail(request, group_id):
             member_update_fields["shuffle_questions"] = group.shuffle_questions
         if "is_published" in update_fields:
             member_update_fields["is_published"] = group.is_published
+        if "interface_style" in update_fields:
+            member_update_fields["interface_style"] = group.interface_style
         if "duration_minutes" in update_fields and group.timing_mode == ExamGroup.TIMING_GENERAL:
             member_update_fields["duration_minutes"] = group.duration_minutes
         if member_update_fields:
@@ -13400,6 +13527,7 @@ def exam_group_detail(request, group_id):
                         instructions=str(raw_item.get("instructions") or "").strip() or group.instructions,
                         shuffle_questions=group.shuffle_questions,
                         is_published=group.is_published,
+                        interface_style=group.interface_style,
                         tenant=tenant_obj,
                         group=group,
                         term=_active_term(request.user),

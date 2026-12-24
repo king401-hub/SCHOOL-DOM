@@ -144,6 +144,15 @@ class ExamGroup(TenantAwareModel, TimeStampedModel):
         (TIMING_PER_SUBJECT, "Individual duration per subject"),
     ]
 
+    INTERFACE_CLASSIC = "classic"
+    INTERFACE_JAMB = "jamb"
+    INTERFACE_WAEC = "waec"
+    INTERFACE_STYLE_CHOICES = [
+        (INTERFACE_CLASSIC, "SchoolDom Classic"),
+        (INTERFACE_JAMB, "JAMB-style (shared timer, subject tabs)"),
+        (INTERFACE_WAEC, "WAEC-style (per-subject, mark for review)"),
+    ]
+
     title = models.CharField(max_length=200)
     class_group = models.ForeignKey('academic.Class', on_delete=models.CASCADE, null=True, blank=True)
     teacher = models.ForeignKey('users.User', on_delete=models.CASCADE, null=True, blank=True)
@@ -160,6 +169,10 @@ class ExamGroup(TenantAwareModel, TimeStampedModel):
     # gate everywhere (StudentCbtEntryView, ExamListView, offline sync all filter on
     # Exam.is_published directly and know nothing about ExamGroup), this is bookkeeping.
     is_published = models.BooleanField(default=False)
+    # Cascades onto every member Exam.interface_style at create/update time, same as
+    # is_published above - only a Non K-12 school may set this to anything but
+    # "classic" (see _is_non_k12_school in users/app_views.py).
+    interface_style = models.CharField(max_length=20, choices=INTERFACE_STYLE_CHOICES, default=INTERFACE_CLASSIC)
 
     def __str__(self):
         return self.title
@@ -171,6 +184,11 @@ class Exam(TenantAwareModel, TimeStampedModel):
         ('theory', 'Theory'),
         ('mixed', 'Mixed (Objective + Theory)'),
     ]
+
+    INTERFACE_CLASSIC = ExamGroup.INTERFACE_CLASSIC
+    INTERFACE_JAMB = ExamGroup.INTERFACE_JAMB
+    INTERFACE_WAEC = ExamGroup.INTERFACE_WAEC
+    INTERFACE_STYLE_CHOICES = ExamGroup.INTERFACE_STYLE_CHOICES
 
     title = models.CharField(max_length=200)
     subject = models.ForeignKey('academic.Subject', on_delete=models.CASCADE, null=True, blank=True)
@@ -206,6 +224,12 @@ class Exam(TenantAwareModel, TimeStampedModel):
     offline_package_id = models.UUIDField(null=True, blank=True)
     last_sync = models.DateTimeField(null=True, blank=True)
     is_published = models.BooleanField(default=False)
+
+    # Which simulated CBT interface the offline student client should render for
+    # this exam - only a Non K-12 school may set this to anything but "classic"
+    # (see _is_non_k12_school). Cascaded from ExamGroup.interface_style when this
+    # exam belongs to a group, same as is_published/duration_minutes.
+    interface_style = models.CharField(max_length=20, choices=INTERFACE_STYLE_CHOICES, default=INTERFACE_CLASSIC)
 
     # Exam Builder auto-save bookkeeping only - not used for access control or
     # CBT sync decisions (those still key off is_published exclusively).

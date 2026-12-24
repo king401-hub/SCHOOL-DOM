@@ -33,7 +33,7 @@ from academic.models import (
 )
 from core.models import Domain, SchoolGroup, SchoolTenant
 from device_fleet.models import Device
-from exams.models import Exam, ExamAttempt, ExamPin, Question, QuestionBank
+from exams.models import Exam, ExamAttempt, ExamGroup, ExamPin, Question, QuestionBank
 from finance.models import ActivationCreditPool, ActivationCreditTransaction, ClassFee, PaymentReceiptLink, SchoolFee, SmsMessageLog, StudentPaymentReference
 from finance.services import (
     activate_kids_monitor_subscription,
@@ -3301,6 +3301,196 @@ class GradingToggleTests(TestCase):
         letter, passed = view._calculate_grade(self.admin_user, 85)
         self.assertEqual(letter, "A")
         self.assertTrue(passed)
+
+
+class ExamInterfaceStyleTests(TestCase):
+    """Only a Non K-12 school may choose a simulated student CBT interface
+    (jamb/waec) for an exam or exam group - a K-12 school always stays on
+    "classic", the only interface that existed before this feature. See
+    Exam.interface_style/ExamGroup.interface_style and _resolve_interface_style."""
+
+    def setUp(self):
+        from django.core.cache import cache as django_cache
+        django_cache.clear()  # IdempotencyMiddleware replays identical POST/PATCH bodies
+
+        self.k12_school = SchoolTenant.objects.create(
+            name="K12 Interface School", schema_name="k12_interface_school", is_active=True,
+        )
+        self.k12_legacy_tenant = Tenant.objects.create(name=self.k12_school.name, slug=self.k12_school.schema_name)
+        self.k12_admin = User.objects.create_user(
+            email="admin@k12-interface.edu", password="AdminPass123", role="school_admin",
+            tenant=self.k12_school, is_active=True, is_verified=True,
+        )
+        self.k12_class = Class.objects.create(tenant=self.k12_legacy_tenant, name="JSS1", section="A")
+        self.k12_subject = Subject.objects.create(tenant=self.k12_legacy_tenant, name="Mathematics", code="MATH")
+
+        self.non_k12_school = SchoolTenant.objects.create(
+            name="Tutorial College Interface", schema_name="non_k12_interface_school", is_active=True,
+            school_type=SchoolTenant.NON_K12,
+        )
+        self.non_k12_legacy_tenant = Tenant.objects.create(name=self.non_k12_school.name, slug=self.non_k12_school.schema_name)
+        self.non_k12_admin = User.objects.create_user(
+            email="admin@non-k12-interface.edu", password="AdminPass123", role="school_admin",
+            tenant=self.non_k12_school, is_active=True, is_verified=True,
+        )
+        self.non_k12_class = Class.objects.create(tenant=self.non_k12_legacy_tenant, name="Batch 1", section="A")
+        self.non_k12_subject = Subject.objects.create(tenant=self.non_k12_legacy_tenant, name="Use of English", code="ENG")
+        self.non_k12_subject_2 = Subject.objects.create(tenant=self.non_k12_legacy_tenant, name="Mathematics", code="MATH-NK")
+
+        self.client = APIClient()
+
+    def _exam_payload(self, school_class, subject, **overrides):
+        start = timezone.now() + timedelta(days=4)
+        end = start + timedelta(hours=2)
+        payload = {
+            "title": "Interface Style Exam",
+            "class_id": school_class.id,
+            "subject_id": subject.id,
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "duration_minutes": 45,
+            "is_published": True,
+            "questions": [
+                {"text": "2 + 2?", "options": ["3", "4", "5", "6"], "correct_answer": "4", "points": 1},
+            ],
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_create_exam_defaults_to_classic_interface(self):
+        self.client.force_authenticate(user=self.k12_admin)
+        response = self.client.post(
+            "/api/app/exams/create/", data=self._exam_payload(self.k12_class, self.k12_subject), format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["exam"]["interface_style"], Exam.INTERFACE_CLASSIC)
+        exam = Exam.objects.get(id=response.data["exam"]["id"])
+        self.assertEqual(exam.interface_style, Exam.INTERFACE_CLASSIC)
+
+    def test_k12_school_cannot_create_an_exam_with_a_simulated_interface(self):
+        self.client.force_authenticate(user=self.k12_admin)
+        response = self.client.post(
+            "/api/app/exams/create/",
+            data=self._exam_payload(self.k12_class, self.k12_subject, interface_style="waec"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(Exam.objects.filter(title="Interface Style Exam").exists())
+
+    def test_non_k12_school_can_create_an_exam_with_a_simulated_interface(self):
+        self.client.force_authenticate(user=self.non_k12_admin)
+        response = self.client.post(
+            "/api/app/exams/create/",
+            data=self._exam_payload(self.non_k12_class, self.non_k12_subject, interface_style="waec"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["exam"]["interface_style"], "waec")
+        exam = Exam.objects.get(id=response.data["exam"]["id"])
+        self.assertEqual(exam.interface_style, "waec")
+
+    def test_invalid_interface_style_value_is_rejected(self):
+        self.client.force_authenticate(user=self.non_k12_admin)
+        response = self.client.post(
+            "/api/app/exams/create/",
+            data=self._exam_payload(self.non_k12_class, self.non_k12_subject, interface_style="neco"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+
+    def test_non_k12_admin_can_patch_an_existing_exam_to_jamb_style(self):
+        self.client.force_authenticate(user=self.non_k12_admin)
+        create_response = self.client.post(
+            "/api/app/exams/create/", data=self._exam_payload(self.non_k12_class, self.non_k12_subject), format="json",
+        )
+        exam_id = create_response.data["exam"]["id"]
+
+        response = self.client.patch(f"/api/app/exams/{exam_id}/", data={"interface_style": "jamb"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        exam = Exam.objects.get(id=exam_id)
+        self.assertEqual(exam.interface_style, "jamb")
+
+    def test_k12_admin_cannot_patch_an_existing_exam_to_jamb_style(self):
+        self.client.force_authenticate(user=self.k12_admin)
+        create_response = self.client.post(
+            "/api/app/exams/create/", data=self._exam_payload(self.k12_class, self.k12_subject), format="json",
+        )
+        exam_id = create_response.data["exam"]["id"]
+
+        response = self.client.patch(f"/api/app/exams/{exam_id}/", data={"interface_style": "jamb"}, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        exam = Exam.objects.get(id=exam_id)
+        self.assertEqual(exam.interface_style, Exam.INTERFACE_CLASSIC)
+
+    def _exam_group_payload(self, **overrides):
+        start = timezone.now() + timedelta(days=4)
+        end = start + timedelta(hours=3)
+        payload = {
+            "title": "JAMB Mock Group",
+            "class_id": self.non_k12_class.id,
+            "timing_mode": "general",
+            "duration_minutes": 120,
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "is_published": True,
+            "subjects": [
+                {"subject_id": self.non_k12_subject.id, "exam_format": "objective", "questions": [
+                    {"text": "2 + 2?", "options": ["3", "4", "5", "6"], "correct_answer": "4", "points": 1},
+                ]},
+                {"subject_id": self.non_k12_subject_2.id, "exam_format": "objective", "questions": [
+                    {"text": "3 + 3?", "options": ["5", "6", "7", "8"], "correct_answer": "6", "points": 1},
+                ]},
+            ],
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_non_k12_exam_group_cascades_interface_style_to_members_on_create(self):
+        self.client.force_authenticate(user=self.non_k12_admin)
+        response = self.client.post(
+            "/api/app/exam-groups/create/",
+            data=self._exam_group_payload(interface_style="jamb"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        group = ExamGroup.objects.get(id=response.data["group"]["id"])
+        self.assertEqual(group.interface_style, "jamb")
+        member_styles = set(group.group_exams.values_list("interface_style", flat=True))
+        self.assertEqual(member_styles, {"jamb"})
+
+    def test_k12_school_cannot_create_an_exam_group_with_a_simulated_interface(self):
+        self.client.force_authenticate(user=self.k12_admin)
+        response = self.client.post(
+            "/api/app/exam-groups/create/",
+            data=self._exam_group_payload(
+                class_id=self.k12_class.id,
+                interface_style="jamb",
+                subjects=[
+                    {"subject_id": self.k12_subject.id, "exam_format": "objective", "questions": [
+                        {"text": "2 + 2?", "options": ["3", "4", "5", "6"], "correct_answer": "4", "points": 1},
+                    ]},
+                ],
+            ),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(ExamGroup.objects.filter(title="JAMB Mock Group").exists())
+
+    def test_patching_exam_group_interface_style_cascades_to_members(self):
+        self.client.force_authenticate(user=self.non_k12_admin)
+        create_response = self.client.post(
+            "/api/app/exam-groups/create/", data=self._exam_group_payload(), format="json",
+        )
+        self.assertEqual(create_response.status_code, 201, create_response.data)
+        group_id = create_response.data["group"]["id"]
+        group = ExamGroup.objects.get(id=group_id)
+        self.assertEqual(set(group.group_exams.values_list("interface_style", flat=True)), {Exam.INTERFACE_CLASSIC})
+
+        response = self.client.patch(f"/api/app/exam-groups/{group_id}/", data={"interface_style": "waec"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        group.refresh_from_db()
+        self.assertEqual(group.interface_style, "waec")
+        self.assertEqual(set(group.group_exams.values_list("interface_style", flat=True)), {"waec"})
 
 
 class ClassReportCardSmsTests(TestCase):

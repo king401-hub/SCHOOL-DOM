@@ -133,9 +133,11 @@ namespace SchoolDom.Cbt.Win7
                     EndsAt = FirstText(row, "end_date", "ends_at"),
                     Instructions = FirstText(row, "instructions"),
                     PinHash = FirstText(row, "offline_pin_hash", "pin_sha256"),
-                    ShuffleQuestions = GetBool(row, "shuffle_questions", false)
+                    ShuffleQuestions = GetBool(row, "shuffle_questions", false),
+                    InterfaceStyle = FirstText(row, "interface_style")
                 };
                 if (string.IsNullOrWhiteSpace(exam.PinHash)) exam.PinHash = fallbackHash;
+                if (string.IsNullOrWhiteSpace(exam.InterfaceStyle)) exam.InterfaceStyle = "classic";
                 foreach (var questionObj in ToList(row.ContainsKey("questions") ? row["questions"] : null))
                 {
                     var q = questionObj as Dictionary<string, object>;

@@ -872,6 +872,7 @@ namespace SchoolDom.Cbt.Win7
                 { "exam_type", ExamTypeLabel(questions) },
                 { "start_date", exam.StartsAt ?? "" },
                 { "end_date", exam.EndsAt ?? "" },
+                { "interface_style", string.IsNullOrWhiteSpace(exam.InterfaceStyle) ? "classic" : exam.InterfaceStyle },
             };
         }
 

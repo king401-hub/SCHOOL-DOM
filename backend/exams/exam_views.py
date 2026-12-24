@@ -1505,6 +1505,10 @@ def cbt_offline_sync_package(request):
                 "shuffle_questions": bool(exam.shuffle_questions),
                 "pin_preview": active_pin.pin_preview if active_pin else "",
                 "offline_pin_hash": _offline_pin_hash(active_pin),
+                # Which simulated CBT interface the Win7 student client should render
+                # for this exam - "classic" (today's only interface), "jamb", or
+                # "waec". See Exam.interface_style.
+                "interface_style": exam.interface_style,
             }
         )
 
