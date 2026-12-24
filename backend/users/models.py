@@ -318,6 +318,18 @@ class StudentProfile(models.Model):
         related_name='elective_students',
     )
 
+    # The opposite of elective_subjects: a class-wide subject this specific
+    # student does NOT take - e.g. one student in "SS2 Science" is exempted
+    # from Further Maths while the rest of the class still takes it. Only
+    # ever subtracts from current_class.subjects - excluding a subject the
+    # student wasn't taking anyway (not in the class list, not an elective)
+    # does nothing. See effective_subjects().
+    excluded_subjects = models.ManyToManyField(
+        'academic.Subject',
+        blank=True,
+        related_name='excluded_students',
+    )
+
     # Guardian information
     state_of_origin = models.CharField(max_length=120, blank=True)
     local_government = models.CharField(max_length=120, blank=True)
@@ -371,15 +383,18 @@ class StudentProfile(models.Model):
 
     def effective_subjects(self):
         """This student's real subject list: their department/class's shared
-        subjects, plus their own electives. Use this (not
-        current_class.subjects directly) anywhere that needs "what does THIS
-        student actually take" - e.g. a teacher's score-entry roster for one
-        subject, or a student's own subject dropdown."""
+        subjects (minus any this student is individually excluded from),
+        plus their own electives. Use this (not current_class.subjects
+        directly) anywhere that needs "what does THIS student actually
+        take" - e.g. a teacher's score-entry roster for one subject, a
+        student's own subject dropdown, or which exams a student should see
+        (see student_dashboard/StartExamView)."""
         from academic.models import Subject
 
         class_subject_ids = list(self.current_class.subjects.values_list("id", flat=True)) if self.current_class_id else []
+        excluded_ids = list(self.excluded_subjects.values_list("id", flat=True))
         elective_ids = list(self.elective_subjects.values_list("id", flat=True))
-        return Subject.objects.filter(id__in=set(class_subject_ids) | set(elective_ids))
+        return Subject.objects.filter(id__in=(set(class_subject_ids) - set(excluded_ids)) | set(elective_ids))
 
 
 def school_code_letters(school):

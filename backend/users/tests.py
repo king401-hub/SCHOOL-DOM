@@ -1548,6 +1548,7 @@ class StudentDashboardAPITests(TestCase):
             code="MATH",
             tenant=self.legacy_tenant,
         )
+        self.classroom.subjects.add(self.subject)
         self.admin_user = User.objects.create_user(
             email="admin@student-dashboard.edu",
             password="AdminPass123",
@@ -4842,6 +4843,208 @@ class StudentsAPITests(TestCase):
         self.assertFalse(response.data["success"])
         self.assertIn("student_password is required", response.data["message"])
         self.assertFalse(User.objects.filter(email="nopassword@student-upload.edu").exists())
+
+    def test_create_student_persists_excluded_subject_ids(self):
+        further_maths = Subject.objects.create(name="Further Maths", code="FMATH", tenant=self.legacy_tenant)
+
+        response = self.client.post(
+            "/api/app/students/create/",
+            data={
+                "student_email": "excluded.student@student-upload.edu",
+                "first_name": "Excluded",
+                "last_name": "Student",
+                "guardian_name": "Guardian",
+                "guardian_phone": "08010000002",
+                "student_password": "StudentPass123",
+                "confirm_student_password": "StudentPass123",
+                "class_id": self.classroom.id,
+                "excluded_subject_ids": [further_maths.id],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        profile = StudentProfile.objects.get(user__email="excluded.student@student-upload.edu")
+        self.assertEqual(list(profile.excluded_subjects.values_list("id", flat=True)), [further_maths.id])
+        self.assertIn(further_maths.id, response.data["student"]["excluded_subject_ids"])
+
+    def test_editing_a_student_updates_excluded_subject_ids(self):
+        further_maths = Subject.objects.create(name="Further Maths", code="FMATH2", tenant=self.legacy_tenant)
+        student_user = User.objects.create_user(
+            email="edit.exclusion@student-upload.edu",
+            password="StudentPass123",
+            first_name="Edit",
+            last_name="Exclusion",
+            role="student",
+            tenant=self.school,
+            is_active=True,
+            is_verified=True,
+        )
+        profile = StudentProfile.objects.create(
+            user=student_user,
+            student_id="STU-EXCL-1",
+            admission_number="ADM-EXCL-1",
+            admission_date=timezone.now().date(),
+            guardian_name="Guardian",
+            guardian_phone="+15550002222",
+            guardian_relation="Parent",
+            current_class=self.classroom,
+        )
+
+        response = self.client.patch(
+            f"/api/app/students/{profile.id}/",
+            data={"excluded_subject_ids": [further_maths.id]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        profile.refresh_from_db()
+        self.assertEqual(list(profile.excluded_subjects.values_list("id", flat=True)), [further_maths.id])
+
+        # Clearing it back out (an empty list, not omitting the field) must remove it again.
+        response = self.client.patch(
+            f"/api/app/students/{profile.id}/",
+            data={"excluded_subject_ids": []},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        profile.refresh_from_db()
+        self.assertEqual(list(profile.excluded_subjects.all()), [])
+
+
+class StudentSubjectExclusionDashboardTests(TestCase):
+    """A student's own excluded_subjects overrides what their class offers:
+    an exam for an excluded subject should disappear from that student's
+    dashboard and be blocked at start, even though a classmate without the
+    exclusion still sees and can take it. See StudentProfile.effective_subjects."""
+
+    def setUp(self):
+        from django.core.cache import cache as django_cache
+        django_cache.clear()  # IdempotencyMiddleware replays an identical POST made within 10 seconds
+
+        self.client = APIClient()
+        self.school = SchoolTenant.objects.create(
+            name="Exclusion School",
+            schema_name="exclusion_school_20261223",
+            is_active=True,
+        )
+        self.legacy_tenant = Tenant.objects.create(
+            name="Exclusion School Legacy",
+            slug="exclusion_school_20261223",
+        )
+        self.classroom = Class.objects.create(name="SS2", section="Science", tenant=self.legacy_tenant)
+        self.further_maths = Subject.objects.create(name="Further Maths", code="FMATH3", tenant=self.legacy_tenant)
+        self.classroom.subjects.add(self.further_maths)
+
+        self.admin_user = User.objects.create_user(
+            email="admin@exclusion-school.edu",
+            password="AdminPass123",
+            role="school_admin",
+            tenant=self.school,
+            is_active=True,
+            is_verified=True,
+        )
+
+        self.excluded_student_user = User.objects.create_user(
+            email="excluded@exclusion-school.edu",
+            password="StudentPass123",
+            first_name="Excluded",
+            last_name="Student",
+            role="student",
+            tenant=self.school,
+            is_active=True,
+            is_verified=True,
+        )
+        self.excluded_profile = StudentProfile.objects.create(
+            user=self.excluded_student_user,
+            student_id="STU-EXCL-DASH-1",
+            admission_number="ADM-EXCL-DASH-1",
+            admission_date=timezone.now().date(),
+            guardian_name="Guardian",
+            guardian_phone="+15550003333",
+            guardian_relation="Parent",
+            current_class=self.classroom,
+        )
+        self.excluded_profile.excluded_subjects.add(self.further_maths)
+
+        self.classmate_user = User.objects.create_user(
+            email="classmate@exclusion-school.edu",
+            password="StudentPass123",
+            first_name="Class",
+            last_name="Mate",
+            role="student",
+            tenant=self.school,
+            is_active=True,
+            is_verified=True,
+        )
+        self.classmate_profile = StudentProfile.objects.create(
+            user=self.classmate_user,
+            student_id="STU-EXCL-DASH-2",
+            admission_number="ADM-EXCL-DASH-2",
+            admission_date=timezone.now().date(),
+            guardian_name="Guardian",
+            guardian_phone="+15550004444",
+            guardian_relation="Parent",
+            current_class=self.classroom,
+        )
+
+        start = timezone.now() - timedelta(minutes=5)
+        self.exam = Exam.objects.create(
+            title="Further Maths Test",
+            subject=self.further_maths,
+            class_group=self.classroom,
+            teacher=self.admin_user,
+            start_date=start,
+            end_date=start + timedelta(hours=1),
+            duration_minutes=60,
+            tenant=self.legacy_tenant,
+            is_published=True,
+        )
+
+    def test_excluded_student_does_not_see_the_exam_but_classmate_does(self):
+        self.client.force_authenticate(user=self.excluded_student_user)
+        response = self.client.get("/api/app/student/dashboard/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(self.exam.id, [item["id"] for item in response.data["upcoming_exams"]])
+
+        self.client.force_authenticate(user=self.classmate_user)
+        response = self.client.get("/api/app/student/dashboard/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(self.exam.id, [item["id"] for item in response.data["upcoming_exams"]])
+
+    def test_excluded_student_is_blocked_from_starting_the_exam(self):
+        from django.urls import reverse
+
+        self.client.force_authenticate(user=self.excluded_student_user)
+        response = self.client.post(reverse("exams:start_exam", args=[self.exam.id]), {}, format="json")
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(ExamAttempt.objects.filter(exam=self.exam, student=self.excluded_student_user).exists())
+
+    def test_an_explicit_enrollment_overrides_the_exclusion(self):
+        from django.urls import reverse
+
+        from licensing.models import CBTLicense
+
+        CBTLicense.objects.create(
+            key="EXCL-DASH-TEST-LICENSE",
+            school=self.school,
+            status=CBTLicense.STATUS_ACTIVE,
+            activated_at=timezone.now(),
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+
+        enrollment = StudentEnrollment.objects.create(
+            school=self.school,
+            student=self.excluded_profile,
+            created_by=self.admin_user,
+        )
+        enrollment.exams.add(self.exam)
+
+        self.client.force_authenticate(user=self.excluded_student_user)
+        response = self.client.get("/api/app/student/dashboard/")
+        self.assertIn(self.exam.id, [item["id"] for item in response.data["upcoming_exams"]])
+
+        response = self.client.post(reverse("exams:start_exam", args=[self.exam.id]), {}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
 
 
 class AttendanceAndPromptTests(TestCase):

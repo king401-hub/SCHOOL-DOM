@@ -267,6 +267,7 @@ def _transfer_student_move(student, target):
             student.current_term = None
         student.save(update_fields=["current_class", "current_term"])
         student.elective_subjects.clear()
+        student.excluded_subjects.clear()
 
         StudentPaymentReference.objects.filter(student=student).update(tenant=target)
         BankPayment.objects.filter(student=student).update(tenant=target)

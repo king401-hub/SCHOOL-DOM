@@ -677,6 +677,16 @@ class StartExamView(APIView):
     def post(self, request, exam_id):
         exam = get_object_or_404(_published_exam_queryset_for_user(request.user), id=exam_id)
 
+        if exam.subject_id:
+            student_profile = getattr(request.user, "student_profile", None)
+            if student_profile:
+                is_enrolled = StudentEnrollment.objects.filter(student=student_profile, exams=exam).exists()
+                if not is_enrolled and not student_profile.effective_subjects().filter(id=exam.subject_id).exists():
+                    return Response(
+                        {'error': 'This exam is for a subject not on your profile.'},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+
         if not has_active_cbt_license(exam.tenant):
             return Response(
                 {'error': "This school's CBT license is not active. Ask your admin to activate a license."},

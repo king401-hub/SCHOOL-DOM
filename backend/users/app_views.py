@@ -133,8 +133,6 @@ ATTENDANCE_EVENT_CLOCK_OUT = "clock_out"
 ATTENDANCE_EVENT_STATUS = "status"
 ATTENDANCE_CLOCK_ACTIONS = {ATTENDANCE_EVENT_CLOCK_IN, ATTENDANCE_EVENT_CLOCK_OUT}
 ATTENDANCE_DOUBLE_SCAN_SECONDS = 120
-ADMIN_EXAM_HIDDEN_SUBJECT_CODES = {"PHY", "CHEM"}
-ADMIN_EXAM_HIDDEN_SUBJECT_NAMES = {"physics", "chemistry"}
 DEFAULT_STUDENT_ACTIVITY_TITLES = [
     "Prefect",
     "Class Monitor",
@@ -228,23 +226,6 @@ def _tenant_for_model(model_class, user, school_code=""):
         return mapped
 
     return None
-
-
-def _hide_from_admin_exam_subjects(subject):
-    code = str(getattr(subject, "code", "") or "").strip().upper()
-    name = str(getattr(subject, "name", "") or "").strip().casefold()
-    return code in ADMIN_EXAM_HIDDEN_SUBJECT_CODES or name in ADMIN_EXAM_HIDDEN_SUBJECT_NAMES
-
-
-def _admin_exam_subject_options(queryset, user):
-    if getattr(user, "role", None) not in ADMIN_ROLES:
-        return queryset
-    return queryset.exclude(
-        Q(code__iexact="PHY")
-        | Q(code__iexact="CHEM")
-        | Q(name__iexact="Physics")
-        | Q(name__iexact="Chemistry")
-    )
 
 
 DATABASE_IMPORT_EXTENSIONS = {
@@ -1238,6 +1219,7 @@ def _student_payload(student_profile, request=None):
         "admission_date": student_profile.admission_date,
         "created_at": student_profile.created_at,
         "elective_subject_ids": [subject.id for subject in student_profile.elective_subjects.all()],
+        "excluded_subject_ids": [subject.id for subject in student_profile.excluded_subjects.all()],
     }
 
 
@@ -5001,6 +4983,17 @@ def student_dashboard(request):
         )
     elif enrolled_exam_ids:
         upcoming_exams_qs = upcoming_exams_qs.filter(Q(class_group__isnull=True) | Q(id__in=enrolled_exam_ids))
+    if student_profile:
+        # A student's own edited subject list (electives added, class
+        # subjects excluded - see StudentProfile.effective_subjects) always
+        # wins over what the class offers: an exam for a subject this
+        # student doesn't take shouldn't show just because the rest of
+        # their class still takes it. An explicit enrollment (above) is a
+        # deliberate override and bypasses this.
+        effective_subject_ids = set(student_profile.effective_subjects().values_list("id", flat=True))
+        upcoming_exams_qs = upcoming_exams_qs.filter(
+            Q(subject__isnull=True) | Q(subject_id__in=effective_subject_ids) | Q(id__in=enrolled_exam_ids)
+        )
     upcoming_exams_qs = upcoming_exams_qs.distinct()
 
     attempts_qs = _scope_to_user_tenant(
@@ -6209,7 +6202,7 @@ def students_snapshot(request):
     user = request.user
     students = (
         StudentProfile.objects.select_related("user", "current_class", "extra_curricular_activity_title")
-        .prefetch_related("elective_subjects")
+        .prefetch_related("elective_subjects", "excluded_subjects")
         .filter(user__tenant=user.tenant)
         # "-id" breaks ties: students created in the same instant (bulk imports)
         # would otherwise come back in an unstable order, so offset pages could
@@ -7359,6 +7352,11 @@ def create_student(request):
         elective_subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=elective_subject_ids)
         student_profile.elective_subjects.set(elective_subjects)
 
+    if "excluded_subject_ids" in request.data:
+        excluded_subject_ids = _parse_id_list(_request_multi_value(request, "excluded_subject_ids"))
+        excluded_subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=excluded_subject_ids)
+        student_profile.excluded_subjects.set(excluded_subjects)
+
     _sync_student_finance_for_class(student_profile, actor=user)
     student_profile.refresh_from_db()
     guardians = _sync_student_guardians_to_parent_directory(student_profile)
@@ -7737,6 +7735,11 @@ def student_detail(request, student_id):
         elective_subject_ids = _parse_id_list(_request_multi_value(request, "elective_subject_ids"))
         elective_subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=elective_subject_ids)
         student_profile.elective_subjects.set(elective_subjects)
+
+    if "excluded_subject_ids" in request.data:
+        excluded_subject_ids = _parse_id_list(_request_multi_value(request, "excluded_subject_ids"))
+        excluded_subjects = _scope_to_user_tenant(Subject.objects.all(), user).filter(id__in=excluded_subject_ids)
+        student_profile.excluded_subjects.set(excluded_subjects)
 
     try:
         _check_phone_lengths(
@@ -10761,10 +10764,7 @@ def exams_snapshot(request):
         return ""
 
     class_options = _scope_to_user_tenant(Class.objects.all(), user).order_by("name", "section")
-    subject_options = _admin_exam_subject_options(
-        _scope_to_user_tenant(Subject.objects.all(), user),
-        user,
-    ).order_by("name")
+    subject_options = _scope_to_user_tenant(Subject.objects.all(), user).order_by("name")
 
     attempts_by_exam = {
         item["exam"]: item["total"]
@@ -12732,11 +12732,6 @@ def create_exam(request):
     subject_id = request.data.get("subject_id")
     if subject_id not in (None, ""):
         subject = get_object_or_404(_scope_to_user_tenant(Subject.objects.all(), request.user), id=subject_id)
-        if request.user.role in ADMIN_ROLES and _hide_from_admin_exam_subjects(subject):
-            return Response(
-                {"success": False, "message": "Physics and Chemistry are not available for admin exams."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
     assessment_type = str(request.data.get("assessment_type", "exam")).strip().lower() or "exam"
     if assessment_type not in {"exam", "test"}:
@@ -12940,11 +12935,6 @@ def exam_detail(request, exam_id):
             exam.subject = None
         else:
             subject = get_object_or_404(_scope_to_user_tenant(Subject.objects.all(), request.user), id=subject_id)
-            if request.user.role in ADMIN_ROLES and _hide_from_admin_exam_subjects(subject):
-                return Response(
-                    {"success": False, "message": "Physics and Chemistry are not available for admin exams."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
             exam.subject = subject
         update_fields.append("subject")
 
@@ -13140,8 +13130,6 @@ def create_exam_group(request):
             return Response({"success": False, "message": "Each subject can only appear once in an Exam Group."}, status=status.HTTP_400_BAD_REQUEST)
         seen_subject_ids.add(subject_id)
         subject = get_object_or_404(_scope_to_user_tenant(Subject.objects.all(), request.user), id=subject_id)
-        if _hide_from_admin_exam_subjects(subject):
-            return Response({"success": False, "message": "Physics and Chemistry are not available for admin exams."}, status=status.HTTP_400_BAD_REQUEST)
 
         exam_format = str(raw_item.get("exam_format", "objective")).strip().lower() or "objective"
         if exam_format not in dict(Exam.EXAM_FORMATS):
@@ -13402,8 +13390,6 @@ def exam_group_detail(request, group_id):
                     if subject_id in (None, ""):
                         return Response({"success": False, "message": "A new subject entry needs a subject_id."}, status=status.HTTP_400_BAD_REQUEST)
                     subject = get_object_or_404(_scope_to_user_tenant(Subject.objects.all(), request.user), id=subject_id)
-                    if _hide_from_admin_exam_subjects(subject):
-                        return Response({"success": False, "message": "Physics and Chemistry are not available for admin exams."}, status=status.HTTP_400_BAD_REQUEST)
                     member = Exam.objects.create(
                         title=f"{group.title} — {subject.name}",
                         subject=subject,
