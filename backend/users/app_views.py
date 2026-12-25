@@ -14025,6 +14025,9 @@ def teacher_mark_student_attendance(request):
         # Marking a student present or late is also their arrival, so it sets
         # the clock-in when one is not already recorded. Marking them absent
         # must not - an absent student never arrived.
+        previous_status = AttendanceRecord.objects.filter(
+            student=student_profile.user, date=attendance_date,
+        ).values_list("status", flat=True).first()
         defaults = {
             "status": status_value,
             "class_group": student_profile.current_class,
@@ -14050,9 +14053,15 @@ def teacher_mark_student_attendance(request):
         if status_value in {"present", "late"} and attendance.clock_in_at is None:
             attendance.clock_in_at = timezone.now()
             attendance.save(update_fields=["clock_in_at", "updated_at"])
-        _notify_parents_on_attendance(
-            student_profile.user, status_value, attendance_date, school_name, school=user.tenant,
-        )
+        # Only the guardian's first notice of this status for this date - a
+        # teacher re-marking (or re-submitting) the same date with the same
+        # status it already had must not re-send the SMS (this is what was
+        # spamming one family's shared number while a teacher backfilled
+        # months of historical attendance one day at a time).
+        if _created or previous_status != status_value:
+            _notify_parents_on_attendance(
+                student_profile.user, status_value, attendance_date, school_name, school=user.tenant,
+            )
         action = ATTENDANCE_EVENT_STATUS
         message = f"{student_profile.user.get_full_name()} marked {status_value}."
 
