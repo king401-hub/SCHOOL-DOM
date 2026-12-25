@@ -16639,8 +16639,17 @@ def _notify_parents_on_attendance(
     the marked-absent text entirely (every other status/event still sends
     as before), covering every caller: the mark_absentees cron, manual
     teacher marking, and the shared clock helper.
+
+    A backdated attendance_date (anything before today) never sends anything
+    either - a teacher backfilling weeks/months of historical attendance one
+    date at a time has no "live" event for the guardian to be told about, and
+    doing so for an entire class's worth of old dates was flooding one
+    family's shared number and tripping the SMS provider's own rate limit
+    (see SMS_RATE_LIMIT_RETRY_DELAYS) for no real benefit to the parent.
     """
     if attendance_status == "absent":
+        return
+    if attendance_date < timezone.localdate():
         return
     try:
         student_profile = student_user.student_profile
